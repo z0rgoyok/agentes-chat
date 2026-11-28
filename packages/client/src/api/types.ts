@@ -992,6 +992,7 @@ export type EndpointStyle = "openai" | "anthropic";
 export interface EndpointPrices {
   input: number;
   output: number;
+  imageOutput?: number;
   cacheRead?: number;
   cacheWrite?: number;
 }
@@ -1003,6 +1004,8 @@ export interface EndpointModel {
   id: string;
   label?: string;
   imageInput?: boolean | null;
+  imageOutput?: boolean;
+  imageOnly?: boolean;
   /** Absent: unpriced (its calls cost 0, so no budget limits them). */
   prices?: EndpointPrices;
   check?: EndpointCheckResult;

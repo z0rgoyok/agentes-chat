@@ -37,7 +37,11 @@ export interface StoredEndpoint {
     label?: string;
     /** Missing or null uses the endpoint's catalog; an explicit boolean overrides it. */
     imageInput?: boolean | null;
-    prices?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+    /** This model can generate images through the endpoint's Images API. */
+    imageOutput?: boolean;
+    /** The model is for Images API calls only and does not belong in the chat picker. */
+    imageOnly?: boolean;
+    prices?: { input: number; output: number; cacheRead: number; cacheWrite: number; imageOutput?: number };
     /** The last test call: answered and called a tool, answered without calling it, or failed. */
     check?: "ok" | "no_tools" | "failed";
   }[];
