@@ -31,7 +31,9 @@ interface ListedModel {
   id: string;
   label?: string;
   imageInput?: true;
-  prices?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
+  imageOutput?: boolean;
+  imageOnly?: boolean;
+  prices?: { input: number; output: number; cacheRead?: number; cacheWrite?: number; imageOutput?: number };
 }
 
 function listedPrices(row: Raw): ListedModel["prices"] {
@@ -44,6 +46,7 @@ function listedPrices(row: Raw): ListedModel["prices"] {
   return {
     input: p.input,
     output: p.output,
+    ...(rate(p.image_output) ? { imageOutput: p.image_output } : {}),
     ...(rate(p.cached_input) ? { cacheRead: p.cached_input } : {}),
     ...(rate(p.cache_write) ? { cacheWrite: p.cache_write } : {}),
   };
@@ -66,12 +69,19 @@ export function parseEndpointModels(body: unknown): ListedModel[] {
     seen.add(id);
     const name = r.display_name;
     const modalities = r.input_modalities ?? obj(r.architecture)?.input_modalities;
+    const output = r.output_modalities ?? obj(r.architecture)?.output_modalities;
+    const imageOutput = Array.isArray(output) ? output.includes("image") : r.kind === "image" ? true : undefined;
+    const imageOnly =
+      imageOutput === true &&
+      (Array.isArray(output) ? output.every((modality) => modality === "image") : r.kind === "image");
     const prices = listedPrices(r);
     out.push({
       id,
       ...(prices ? { prices } : {}),
       ...(typeof name === "string" && name.trim() && name.length <= 120 ? { label: name.trim() } : {}),
       ...(Array.isArray(modalities) && modalities.includes("image") ? { imageInput: true } : {}),
+      ...(imageOutput === undefined ? {} : { imageOutput }),
+      ...(imageOnly ? { imageOnly: true } : {}),
     });
     if (out.length >= MAX_LISTED) break;
   }

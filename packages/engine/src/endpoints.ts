@@ -5,6 +5,7 @@ import {
   ENDPOINT_STYLES,
   type EndpointStyle,
   listEndpointModels,
+  looksLikeImageModel,
   type ModelInfo,
   parseCustomModel,
   setCustomModels,
@@ -100,12 +101,16 @@ export function cleanEndpointModels(models: EndpointModel[], previous: EndpointM
       throw new ValidationError("Prices can't be negative", "endpoint.prices");
     const before = previous.find((o) => o.id === id);
     const imageInput = m.imageInput === undefined ? before?.imageInput : m.imageInput;
+    const imageOnly = m.imageOnly ?? before?.imageOnly;
+    const imageOutput = imageOnly ? true : (m.imageOutput ?? before?.imageOutput);
     return {
       id,
       ...(label ? { label } : {}),
       ...(p ? { prices: p } : {}),
       ...(before?.check ? { check: before.check } : {}),
       ...(imageInput === undefined ? {} : { imageInput }),
+      ...(imageOutput === undefined ? {} : { imageOutput }),
+      ...(imageOnly === undefined ? {} : { imageOnly }),
     };
   });
 }
@@ -125,8 +130,12 @@ const infoOf = (endpointName: string, m: EndpointModel): ModelInfo => ({
  * Puts an organization's endpoint models in memory (`setCustomModels`) from its live `custom` credentials, read like
  * other credential rows (cached 30 s, dropped by `invalidateDefaults` on any key change).
  */
-export async function loadEndpointModels(db: Executor, orgId: string) {
-  const rows = (await caches.credentials.getOrLoad(`${orgId}:endpoints`, () =>
+export function endpointMakesImages(model: EndpointModel): boolean {
+  return model.imageOnly === true || (model.imageOutput ?? looksLikeImageModel(model.id));
+}
+
+export async function endpointRows(db: Executor, orgId: string) {
+  return (await caches.credentials.getOrLoad(`${orgId}:endpoints`, () =>
     db
       .select({
         id: schema.providerCredentials.id,
@@ -142,6 +151,10 @@ export async function loadEndpointModels(db: Executor, orgId: string) {
         ),
       ),
   )) as { id: string; label: string; options: { endpoint?: StoredEndpoint } }[];
+}
+
+export async function loadEndpointModels(db: Executor, orgId: string) {
+  const rows = await endpointRows(db, orgId);
   setCustomModels(
     orgId,
     Object.fromEntries(
@@ -149,11 +162,13 @@ export async function loadEndpointModels(db: Executor, orgId: string) {
         const endpoint = options.endpoint;
         if (!endpoint) return [];
         const managed = respanEndpoint(id, endpoint.baseURL);
-        return endpoint.models.map((model) => {
-          const info = infoOf(label, model);
-          const rates = managed && respanRates(model.id);
-          return [customModelId(id, model.id), rates ? { ...info, ...rates, unpriced: undefined } : info] as const;
-        });
+        return endpoint.models
+          .filter((model) => !model.imageOnly)
+          .map((model) => {
+            const info = infoOf(label, model);
+            const rates = managed && respanRates(model.id);
+            return [customModelId(id, model.id), rates ? { ...info, ...rates, unpriced: undefined } : info] as const;
+          });
       }),
     ),
   );
@@ -216,23 +231,25 @@ export async function checkEndpoint(
   const endpoint = row?.options.endpoint;
   if (!row || !endpoint) throw new NotFoundError("Credential not found");
   const results = await Promise.all(
-    endpoint.models.map(async (m): Promise<EndpointCheck> => {
-      try {
-        const r = await gateway.complete({
-          orgId,
-          kind: "summary",
-          model: customModelId(credentialId, m.id),
-          system: "You are checking that a connection works.",
-          messages: [{ role: "user", content: "Call the report_status tool with ok set to true." }],
-          maxTokens: 1024,
-          tools: [CHECK_TOOL],
-          signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
-        });
-        return { model: m.id, check: r.content.some((b) => b.type === "tool_use") ? "ok" : "no_tools" };
-      } catch (error) {
-        return { model: m.id, check: "failed", error: error instanceof Error ? error.message : String(error) };
-      }
-    }),
+    endpoint.models
+      .filter((model) => !model.imageOnly)
+      .map(async (m): Promise<EndpointCheck> => {
+        try {
+          const r = await gateway.complete({
+            orgId,
+            kind: "summary",
+            model: customModelId(credentialId, m.id),
+            system: "You are checking that a connection works.",
+            messages: [{ role: "user", content: "Call the report_status tool with ok set to true." }],
+            maxTokens: 1024,
+            tools: [CHECK_TOOL],
+            signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+          });
+          return { model: m.id, check: r.content.some((b) => b.type === "tool_use") ? "ok" : "no_tools" };
+        } catch (error) {
+          return { model: m.id, check: "failed", error: error instanceof Error ? error.message : String(error) };
+        }
+      }),
   );
   const models = endpoint.models.map((m) => ({ ...m, check: results.find((r) => r.model === m.id)?.check ?? m.check }));
   await db
@@ -303,11 +320,18 @@ export async function endpointOrgsOf(db: Executor, userId: string): Promise<stri
 }
 
 /** Prices as people type them (US dollars per million tokens) in nano-USD per token; a cache price absent is the input's. */
-export function endpointPricesFromUsd(p: { input: number; output: number; cacheRead?: number; cacheWrite?: number }) {
+export function endpointPricesFromUsd(p: {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  imageOutput?: number;
+}) {
   const nano = (usd: number) => Math.round(usd * 1000);
   return {
     input: nano(p.input),
     output: nano(p.output),
+    ...(p.imageOutput === undefined ? {} : { imageOutput: nano(p.imageOutput) }),
     cacheRead: nano(p.cacheRead ?? p.input),
     cacheWrite: nano(p.cacheWrite ?? p.input),
   };
@@ -317,6 +341,7 @@ export function endpointPricesFromUsd(p: { input: number; output: number; cacheR
 export const endpointPricesToUsd = (p: NonNullable<EndpointModel["prices"]>) => ({
   input: p.input / 1000,
   output: p.output / 1000,
+  ...(p.imageOutput === undefined ? {} : { imageOutput: p.imageOutput / 1000 }),
   cacheRead: p.cacheRead / 1000,
   cacheWrite: p.cacheWrite / 1000,
 });

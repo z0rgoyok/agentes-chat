@@ -17,6 +17,9 @@ export interface EndpointModelDraft {
   cacheRead?: number;
   cacheWrite?: number;
   imageInput?: boolean | null;
+  imageOutput?: boolean;
+  imageOnly?: boolean;
+  imageOutputPrice?: number;
 }
 
 export const IMAGE_INPUT_MODES = ["auto", "on", "off"] as const;
@@ -48,9 +51,15 @@ export const endpointBaseExample = (style: EndpointStyle) =>
 const MODEL_ID = /^[\w.:/@+-]{1,200}$/;
 export const MAX_ENDPOINT_MODELS = 100;
 
+const imageSettings = ({ imageOutput, imageOnly }: EndpointModel) => ({
+  ...(imageOutput === undefined ? {} : { imageOutput }),
+  ...(imageOnly === undefined ? {} : { imageOnly }),
+});
+
 const cacheRates = ({ prices }: EndpointModel) => ({
   ...(prices?.cacheRead === undefined ? {} : { cacheRead: prices.cacheRead }),
   ...(prices?.cacheWrite === undefined ? {} : { cacheWrite: prices.cacheWrite }),
+  ...(prices?.imageOutput === undefined ? {} : { imageOutputPrice: prices.imageOutput }),
 });
 
 /** The models an endpoint listed, merged in: the ones already there keep their choice and prices, new ones start off. */
@@ -65,8 +74,22 @@ export function withListedModels(draft: EndpointDraft, listed: readonly Endpoint
       output: m.prices ? String(m.prices.output) : "",
       ...cacheRates(m),
       ...(draft.style === "openai" && m.imageInput ? { imageInput: true } : {}),
+      ...(draft.style === "openai" ? imageSettings(m) : {}),
     }));
-  return { ...draft, models: [...draft.models, ...fresh] };
+  const listedById = new Map(listed.map((model) => [model.id, model]));
+  const models = draft.models.map((model) => {
+    const current = listedById.get(model.id);
+    if (!current || draft.style !== "openai") return model;
+    return {
+      ...model,
+      ...imageSettings({
+        id: model.id,
+        imageOutput: model.imageOutput ?? current.imageOutput,
+        imageOnly: model.imageOnly ?? current.imageOnly,
+      }),
+    };
+  });
+  return { ...draft, models: [...models, ...fresh] };
 }
 
 /** A model id typed by hand, added on; null when it doesn't look like one. Already there: switched on. */
@@ -115,10 +138,12 @@ export function endpointModelsOf(draft: Pick<EndpointDraft, "models">): Endpoint
               output,
               ...(m.cacheRead === undefined ? {} : { cacheRead: m.cacheRead }),
               ...(m.cacheWrite === undefined ? {} : { cacheWrite: m.cacheWrite }),
+              ...(m.imageOutputPrice === undefined ? {} : { imageOutput: m.imageOutputPrice }),
             },
           }
         : {}),
       ...(m.imageInput === undefined ? {} : { imageInput: m.imageInput }),
+      ...imageSettings(m),
     };
   });
 }
@@ -154,6 +179,7 @@ export function draftOfEndpoint(
       input: m.prices ? String(m.prices.input) : "",
       output: m.prices ? String(m.prices.output) : "",
       ...(m.imageInput === undefined ? {} : { imageInput: m.imageInput }),
+      ...imageSettings(m),
     })),
   };
 }
