@@ -67,6 +67,13 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Syst
 objc2 = "0.6"
 # The window buttons placed again the moment AppKit moves them (main_window.rs `follow_lights`).
 block2 = "0.6"
+# Select the patched release in notify-rust's dependency graph even if crates.io publishes a newer 0.6.
+mac-notification-sys = "=0.6.15"
+
+[patch.crates-io]
+# Avoid blocking typing while polling delivered notifications. Drop after the upstream fix is released.
+# https://github.com/h4llow3En/mac-notification-sys/pull/97
+mac-notification-sys = { git = "https://github.com/z0rgoyok/mac-notification-sys.git", rev = "c5bde6b4636c39a0a109655f495ee6d354d55f97" }
 
 [profile.release]
 codegen-units = 1
