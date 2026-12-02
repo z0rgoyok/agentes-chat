@@ -75,6 +75,7 @@ type Info = {
   installations: { id: string; installationId: number; accountLogin: string; manageUrl: string }[];
   setup: { source: string | null; slug: string | null; canCreate: boolean } | null;
   ownerCreates: boolean;
+  polled: boolean;
 };
 
 const signHook = (body: string, secret: string) => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
@@ -91,6 +92,8 @@ test("install from the app: state, callback binding, list, and the webhook unbin
     installations: [],
     setup: { source: "env", slug: "agentes-chat", htmlUrl: null, state: "ok", canCreate: false },
     ownerCreates: false,
+    // localhost: GitHub's webhook can't reach it, so agents read GitHub every minute.
+    polled: true,
   } as unknown as Info);
 
   const { installUrl } = (await (
@@ -257,8 +260,10 @@ test("GitHub's return without a session in this browser: the sign-in page first,
   const callback = `/api/app/github-app/callback?state=${state}&code=c&installation_id=7&setup_action=install`;
   const signedOut = await browser(t)(callback);
   expect(signedOut.status).toBe(302);
-  const signIn = new URL(signedOut.headers.get("location") ?? "");
-  expect(signIn.origin + signIn.pathname).toBe("http://localhost:3000/login");
+  // A path: the sign-in page at the origin the browser asked.
+  const signedOutAt = signedOut.headers.get("location") ?? "";
+  expect(signedOutAt).toStartWith("/login?");
+  const signIn = new URL(signedOutAt, "http://localhost:3000");
   expect(signIn.searchParams.get("redirect")).toBe(callback);
   // Signed in, the same address finishes.
   expect((await owner(callback)).headers.get("location")).toBe("http://localhost:3000/conectores?github_app=installed");

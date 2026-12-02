@@ -41,6 +41,30 @@ export interface ClientVitalsReport {
   reconnects?: number;
 }
 
+/**
+ * What a workspace's first screen reads (`GET …/boot`, ADR 0268), each part by the name the server gives it: `channels`
+ * is `GET …/channels`, `working` is `GET …/active-runs`, and so on.
+ */
+export type WorkspaceBootPart =
+  | "channels"
+  | "dms"
+  | "agents"
+  | "formerAgents"
+  | "members"
+  | "roles"
+  | "agentStatus"
+  | "working"
+  | "approvals"
+  | "notificationCount"
+  | "unreadThreads"
+  | "machineOutages"
+  | "sidebarView";
+
+/** Each part exactly as its own route answered it: its status and its JSON body (an error's, when it failed). */
+export interface WorkspaceBoot {
+  parts: Partial<Record<WorkspaceBootPart, { status: number; body: unknown }>>;
+}
+
 /** The usage report's switch, for the installation's owner (`GET /api/app/telemetry`). */
 export interface ServerTelemetry {
   /** The owner's switch. */
@@ -183,6 +207,8 @@ export interface LiveActivityInput {
   widgetsDir: string;
   appId?: string | null;
   sandbox?: boolean;
+  /** The phone takes a start on a broadcast channel (iOS 18 or later, ADR 0210 addendum of 2026-12-01). */
+  broadcast?: boolean;
   locale?: string;
 }
 
@@ -239,6 +265,11 @@ export interface FeedbackFile {
 
 export interface AuthConfig {
   socialProviders: { google: boolean; github: boolean; apple?: boolean };
+  /**
+   * The address people open (`PUBLIC_URL`, no trailing slash): links handed out use it, also from a native server's
+   * loopback address on the computer that runs it (ADR 0265 §5). Absent: a server too old to say.
+   */
+  publicUrl?: string;
   signupOpen: boolean;
   firstRun: boolean;
   /** No account yet, and the first one only through the owner link (`/owner#claim=…`; absent: false). */
@@ -367,9 +398,11 @@ export interface Instance {
   cloud?: boolean;
 }
 
-/** "Abrir no celular": a sign-in for the phone, single use, a few minutes long. */
+/** "Open on another device": a sign-in for another device of the person's, single use, a few minutes long. */
 export interface PhoneSignIn {
   token: string;
+  /** The same sign-in to type on the other device (`ABCD-EFGH`); absent from servers older than it. */
+  code?: string;
   /** The server's own address (`PUBLIC_URL`). */
   server: string;
   /** Seconds it lasts from the answer: counted on the device's clock, which may disagree with the server's. */
@@ -1068,6 +1101,8 @@ export interface Agent {
   audienceMode?: AudienceMode;
   /** Whether I can talk to it (absent = yes). */
   canTalk?: boolean;
+  /** Whether I answer for it: its owner, or holding the role that owns it (absent: an older server, read `ownerUserId`). */
+  owns?: boolean;
   /**
    * Whether I manage it (ADR 0085, addendum of 2026-11-17): "Editar qualquer agente" where it reaches (owners and
    * administrators every agent, anyone else the agents whose audience takes them and the ones with no owner).
@@ -1471,6 +1506,142 @@ export interface TeamTemplate {
   team: TeamPlan;
 }
 
+/** An app a first agent needs: `key` names its mark (a connector's brand, a mailbox's provider) when known. */
+export interface FirstAgentApp {
+  key: string | null;
+  label: string;
+}
+
+/** The routine of a first agent: `cron` read by the server in the person's time zone, null when it couldn't be. */
+export interface FirstAgentRoutine {
+  title: string;
+  /** As the AI wrote it ("toda segunda às 8:00"). */
+  schedule: string;
+  prompt: string;
+  cron: string | null;
+  timezone: string | null;
+}
+
+/** One option for the person's first agent, proposed by their own AI like a job opening (ADR 0264). */
+export interface FirstAgentOption {
+  name: string;
+  /** Free when proposed; the server takes a free one again when it is picked. */
+  handle: string;
+  role: string;
+  why: string;
+  /** Its responsibilities, 1 to 4. */
+  tasks: string[];
+  apps: FirstAgentApp[];
+  routine: FirstAgentRoutine | null;
+  /** What it delivers on its first day, up to 3. */
+  today: string[];
+  instructions: string;
+  /** Picked by the server: a different color for each option. */
+  appearance: Required<AgentLookInput>;
+}
+
+/** The person's newest first-agent proposal (`GET …/first-agents`): sent through `propose_first_agents` or pasted. */
+export interface FirstAgents {
+  id: string;
+  /** What the AI said the workspace (or the person) does. */
+  about: string | null;
+  source: "mcp" | "paste";
+  /** 1 to 3, the task that takes the most time first. */
+  options: FirstAgentOption[];
+  /** The option picked, from when the pick starts. */
+  picked: number | null;
+  /** The agent made from it, once made. */
+  agentId: string | null;
+  createdAt: string;
+}
+
+/** What an AI with no connector answers, pasted (`POST …/first-agents`): the shape `propose_first_agents` takes. */
+export interface FirstAgentsInput {
+  about?: string;
+  options: {
+    name: string;
+    handle?: string;
+    role: string;
+    why: string;
+    tasks: string[];
+    apps?: string[];
+    routine?: { title: string; schedule: string; prompt: string; cron?: string };
+    today?: string[];
+    instructions?: string;
+  }[];
+}
+
+/** The agent an option became (`POST …/first-agents/{id}/pick`): its channel in a team's workspace, else my DM. */
+export interface FirstAgentPicked {
+  agentId: string;
+  handle: string;
+  channelId: string;
+}
+
+/**
+ * An agent of one of the onboarding's areas, or of "Outro" (`POST …/first-agents/start`, ADR 0264 addendum): made with
+ * no routine (connecting an app brings it, ADR 0242); its first delivery is kept.
+ */
+export interface FirstAgentStartInput {
+  /** The onboarding's area (`support`, `life`, `custom`), up to 40 characters. */
+  area: string;
+  /** 1 to 60 characters. */
+  name: string;
+  /** Up to 80 characters. */
+  role?: string;
+  /** Up to 4000 characters. */
+  instructions?: string;
+  appearance?: Required<AgentLookInput> | null;
+  /** What it delivers first when it has no routine of mine, up to 500 characters. */
+  task?: string;
+  /** Catalog ids of the apps its job needs, up to 8: its checklist asks for those not connected yet. */
+  apps?: string[];
+  /** My first agent made a moment ago that this one takes the place of: archived while its delivery hasn't fired. */
+  replace?: string | null;
+}
+
+/**
+ * An agent I brought from another app on the onboarding's work step, as my first agent (`POST …/first-agents/adopt`,
+ * ADR 0264 addendum): its first delivery kept, in the place of the one made a moment ago (`replace`, archived).
+ */
+export interface FirstAgentAdoptInput {
+  agentId: string;
+  replace?: string | null;
+  /** The export's other agents, when it had more than this one: kept for the agent's checklist (ADR 0264 addendum). */
+  rest?: FirstAgentRest | null;
+}
+
+/**
+ * The other agents of the import that made my first agent on the onboarding (`GET …/first-agents/rest`, ADR 0264
+ * addendum of 2026-11-29): the app they came from, their names and the export as the import read it, which my first
+ * agent's checklist opens the import with.
+ */
+export interface FirstAgentRest {
+  app: string;
+  names: string[];
+  bundle: MigrationBundle;
+}
+
+/**
+ * My first delivery here (`GET …/first-delivery`, ADR 0264 addendum): what the agent I set up on the onboarding does
+ * for me first, in my DM with it, once I left the agent's step (`keepDelivery` arms it), the workspace has its plan and
+ * the agent its AI. Its reply carries `meta.firstDelivery` (`{ summary }`).
+ */
+export interface FirstDeliveryRow {
+  agentId: string;
+  /** The onboarding's area; null for an agent brought from another app. */
+  area: string | null;
+  task: string;
+  /** When I left the agent's step: it fires only once armed. */
+  armedAt: string | null;
+  /** When it went out; null while it waits to be armed, for the plan or the AI. */
+  firedAt: string | null;
+  /** The run it woke in my DM with the agent, once fired. */
+  runId: string | null;
+  /** The other agents its import left for later: my first agent's checklist brings them. */
+  rest: Pick<FirstAgentRest, "app" | "names"> | null;
+}
+
 /** `meta.replyChips` of a right hand's question: answers to tap, each sent as the person's own message. */
 export interface ReplyChips {
   choices: string[];
@@ -1597,6 +1768,12 @@ export interface Channel {
    */
   agentIds?: string[];
   agentCount?: number;
+  /**
+   * Channel list only: its first people other than me, in the order they joined (at most 4), and how many there are.
+   * The phone shows them after its agents as the channel's face (ADR 0159, amendment of 2026-11-29).
+   */
+  personIds?: string[];
+  personCount?: number;
 }
 
 /** A key a channel may change for a role or a person (ADR 0134). */
@@ -2393,6 +2570,12 @@ export type IssueActivityEvent = {
 /** You followed or unfollowed a thread (on any of your devices). */
 export type ThreadFollowEvent = { type: "thread.follow" } & ThreadFollow;
 
+/** A first-agent proposal arrived for me (ADR 0264): `GET …/first-agents` has it. */
+export interface FirstAgentsEvent {
+  type: "first_agents.received";
+  id: string;
+}
+
 /** Events for one person (`{ type: "event", scope: "user" }` frames), e.g. approvals they can decide. */
 export type UserEvent =
   | { type: "approval.created" | "approval.decided"; approval: Approval }
@@ -2400,6 +2583,7 @@ export type UserEvent =
   | NotificationEvent
   | ThreadFollowEvent
   | VoiceDroppedEvent
+  | FirstAgentsEvent
   | { type: string };
 
 // ── Approvals, connectors, scopes ─────────────────────────────────────────────
@@ -2655,6 +2839,8 @@ export interface GitHubAppInfo {
   setup?: GitHubAppSetup | null;
   /** The server has no app and its owner can make one in Settings (never on agentes.chat). */
   ownerCreates?: boolean;
+  /** GitHub's webhook doesn't reach the server: agents read GitHub every minute instead (older servers: absent). */
+  polled?: boolean;
 }
 
 /** A repository the organization's GitHub reaches. */
@@ -3945,6 +4131,10 @@ export interface DirectMessage {
     mediaKind?: MediaKind | null;
     createdAt: string;
     authorType: string;
+    /** I wrote it: the lists say "You:" before it. Absent from an older server and from a line heard live. */
+    mine?: boolean;
+    /** Who wrote it, on a line heard live (`channel.activity`), where `mine` is unknown. */
+    authorId?: string | null;
   } | null;
   unread: number;
   /** Where the unread starts: when I last read it; null when I never did. Absent from an older server. */
@@ -4434,10 +4624,13 @@ export interface ArtifactRef {
  * version shown, with its state, so the cards draw whole on the first paint.
  */
 export interface MessageCards {
+  /** The cards' files, and the files the messages attach (the newest 40), each as its own read gives it. */
   artifacts: ArtifactDetail[];
   polls: Poll[];
   choices: Choices[];
   blocks: BlockState[];
+  /** The approvals the messages' cards ask for, each as its own read gives it. Absent from an older server. */
+  approvals?: Approval[];
 }
 
 export interface ArtifactFilters {
@@ -5293,6 +5486,13 @@ export interface SkillEvent {
   undone: boolean;
 }
 
+/** A change Lodi wrote for a skill, nothing saved: applied with `saveText` on `version`, the one it was written on. */
+export interface SkillProposal {
+  description: string;
+  body: string;
+  version: number;
+}
+
 /** A skill written from a person's words, to read before saving it. */
 export interface SkillDraft {
   name: string;
@@ -5473,7 +5673,41 @@ export type SandboxSettingsInput = Partial<Pick<SandboxSettings, "enabled" | "ex
 /** `GET …/agents/{id}/computer`: which computer the agent uses (ADR 0025). */
 export interface AgentComputer {
   target: ComputerTarget;
+  /** For whoever owns or manages the agent on a connected computer; absent from an older server. */
+  ownMcp?: AgentOwnMcp | null;
 }
+
+/** One MCP server of whoever connected the agent's computer (runner protocol 100), as the agent page shows it. */
+export interface AgentOwnMcpServer {
+  name: string;
+  type: "stdio" | "http" | "sse";
+  /** Variables its config leaves empty or as `${VAR}`: what a Vault key could fill. */
+  needs?: string[];
+  on: boolean;
+  /** The Vault keys (variable names) it starts with. */
+  keys: string[];
+}
+
+/**
+ * "Use this computer's own MCP servers": the agent's Claude Code loads them, picked one by one where the computer
+ * reports them (`servers`), else all or none (`on`). `blocked`: why it can't now (not Claude Code, agents work as
+ * their own users there, a saved sign-in on an older program, an older agentes.chat program there). The fields after
+ * `blocked` are absent from an older server.
+ */
+export interface AgentOwnMcp {
+  on: boolean;
+  blocked: "brain" | "system" | "sign_in" | "runner" | null;
+  servers?: AgentOwnMcpServer[];
+  /** The viewer connected the computer: they add servers and keys; anyone who manages the agent removes. */
+  canAdd?: boolean;
+  /** Vault keys shared with the agent the viewer may pick; null when the agent may not see the Vault. */
+  vaultKeys?: string[] | null;
+  /** The saved sign-in it thinks with (whose plan these servers' data reaches); null: the computer's own. */
+  plan?: { label: string; owner: string | null } | null;
+}
+
+/** `PUT …/computer/own-mcp`: every server or none, or these servers with their keys. */
+export type AgentOwnMcpChange = { on: boolean } | { servers: { name: string; keys?: string[] }[] };
 
 // ── Connected computers (ADR 0025; apps/server/src/routes/machines.ts) ──────
 
@@ -5743,13 +5977,37 @@ export interface MachineAccessReduce {
   disableTool?: MachineToolName | "browser" | "desktop" | "terminal";
 }
 
+/** A proxy for agents as the apps see it (ADR 0262): never its user or password. */
+export interface AgentProxyView {
+  /** `socks5://host:1080`. */
+  label: string;
+  scheme: "http" | "https" | "socks5";
+  host: string;
+  port: number;
+  hasAuth: boolean;
+  updatedAt: string;
+}
+
+/** The workspace's proxy for agents and each computer's own, by its id. */
+export interface AgentProxies {
+  workspace: AgentProxyView | null;
+  computers: Record<string, AgentProxyView>;
+}
+
+/** Where agents come out through a proxy, or why the test didn't get through. */
+export type AgentProxyTest =
+  | { ok: true; ip: string; country: string | null }
+  | { ok: false; reason: "unreachable" | "auth" | "refused" };
+
 /** "Pedir a um admin" (`POST …/admin-asks`): what the asker can't do here themselves. */
 export type AdminAsk =
   | { what: "channel_agent"; channelId: string; agentId: string }
   | { what: "create_agents" }
   | { what: "webhook"; provider: "github" | "sentry" }
   /** The server's owner, to choose what turns voice into text. */
-  | { what: "voice" };
+  | { what: "voice" }
+  /** Who manages connectors, to connect what an agent's Connect card (its message) names. */
+  | { what: "connector"; messageId: string };
 
 /** A switch on a computer (`RunnerTools`' keys): `POST …/access/allow` turns one on, `…/access/reduce` off. */
 export type MachineTool = MachineToolName | "browser" | "desktop" | "terminal";
@@ -6171,12 +6429,14 @@ export interface MigrationBundle {
   notes: BundleNote[];
   /** What the person does afterwards: connect an app, add a key, sign in. */
   todo: BundleTodo[];
-  /** What doesn't come along, as labels only. */
-  leftOut: { kind: string; label: string }[];
+  /** What doesn't come along: labels, with why when our export knows (`reason`, a code such as `private_or_archived_channel`). */
+  leftOut: { kind: string; label: string; reason?: string }[];
 }
 
 export interface BundleAgent {
   key: string;
+  /** The workspace's right hand (ADR 0137): an import never makes one, what it brings lands on the importer's own. */
+  builtin?: "right_hand";
   name: string;
   handle: string;
   role: string;
@@ -6186,6 +6446,11 @@ export interface BundleAgent {
   appearance: { color?: string; eyes?: string; accessory?: string };
   /** Keys in `skills` this agent had on. */
   skills: string[];
+  /**
+   * How much it asks, from the source's approval mode, when it is made. `never` only from a team file the person
+   * exported themselves, and the server sets it only for who manages agents.
+   */
+  approvals?: "always" | "never";
 }
 
 export interface BundleSkill {
@@ -6232,9 +6497,10 @@ export interface BundleNote {
 export interface BundleTodo {
   /**
    * `webhook`: a routine that now has an address of its own here, to give the app that called the old one. `path`: a
-   * file or folder an agent's instructions point at that the import didn't bring.
+   * file or folder an agent's instructions point at that the import didn't bring. `computer`: something to set up on
+   * the agent's computer: a folder it worked in (`label` an absolute path) or a local MCP server (`label` its name).
    */
-  kind: "connection" | "app" | "secret" | "model" | "file" | "path" | "webhook";
+  kind: "connection" | "app" | "secret" | "model" | "file" | "path" | "webhook" | "computer";
   label: string;
   url?: string;
   /** Keys of the agents it matters to. */
@@ -6274,6 +6540,8 @@ export interface ImportItemResult {
   renamedTo?: string;
   /** The row created or updated (after an apply). */
   targetId?: string;
+  /** A new agent's own approvals level from the bundle; none: it follows the workspace's. */
+  approvals?: "always" | "never";
 }
 
 export interface ImportInput {
@@ -7207,6 +7475,10 @@ export interface AgentSetupResult {
   autonomy?: { from: CommandApproval; to: CommandApproval };
   /** It lets more people talk to it on its owner's plan, someone else's: the apps ask first (`setupPlanQuestion`). */
   opensPlan?: true;
+  /** Changed: what it thought with before (its Autonomia when that changed), a setup that puts it back (Desfazer). */
+  before?: AgentSetup;
+  /** A Desfazer: it took the setup, yet isn't back as it was in every part (its account, whom it answers, Autonomia). */
+  differs?: true;
 }
 
 /** `GET …/agent-setup`: what a new agent starts thinking with (the last setup saved or used on others). */
@@ -7788,7 +8060,12 @@ export type NotificationKind =
    */
   | "team_watch"
   /** An agent's work stopped on its monthly budget: `source.agentId`, `latest.percent`. */
-  | "budget_paused";
+  | "budget_paused"
+  /**
+   * The person's account signed in on another device with a sign-in one of theirs made ("Open on another device"):
+   * `latest.reason` `link` or `code`, `latest.browser`, `latest.os` and `latest.ip`. Inbox only.
+   */
+  | "new_sign_in";
 
 /** "O Gerente aprova por você" (ADR 0139 §2): what the person let the workspace's right hand approve. */
 export interface RightHandApprovals {
@@ -7974,6 +8251,10 @@ export interface NotificationLatest {
   share?: number;
   /** A reminder of what was left unread: how many things still wait on the person, this one included. */
   still?: number;
+  /** `new_sign_in`: the browser (`chrome 142`, `app` for the phone app), its system (`osName`) and address. */
+  browser?: string;
+  os?: string;
+  ip?: string;
 }
 
 /** A run a `run_failed` row lists: its agent and where it failed (`key` names both). */
@@ -8146,8 +8427,6 @@ export type SidebarDmShow = "all" | "recent";
 /** How my sidebar shows the agents, my Favoritos and my channel sections, in one workspace (`GET …/me/sidebar/view`). */
 export interface SidebarView {
   agentSort: AgentSort;
-  /** Who manages agents also lists the ones that don't talk to them. */
-  showAllAgents: boolean;
   /** The pins of before Favoritos: read only to start `favorites` (`favoritesOf`). */
   pins: SidebarPins | null;
   /** Favoritos in order (`agent:<id>`, `channel:<id>`, `person:<user id>`); null or absent: never saved. */

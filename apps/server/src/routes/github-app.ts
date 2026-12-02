@@ -15,6 +15,7 @@ import {
   githubAppInstallationView,
   githubAppManifest,
   githubOrgAccess,
+  githubPolls,
   handleGitHubAppWebhook,
   isAgentesCloud,
   isAppReturn,
@@ -32,6 +33,7 @@ import {
   reconcileGitHubAppInstallations,
   removeGitHubAppInstallation,
   requirePermission,
+  settleConnectCards,
   startGitHubAppInstall,
   validGitHubAppSignature,
 } from "@agenteschat/engine";
@@ -124,6 +126,7 @@ export function githubAppInstallDeps(deps: AppDeps): GitHubAppInstallDeps {
     },
     oauthApps: connectorOAuthApps(deps.config),
     http: deps.extras?.http ? { fetch: deps.extras.http, apiUrl: "https://api.github.com" } : undefined,
+    onConnected: (connection) => void settleConnectCards({ db: deps.db, pubsub: deps.adapters.pubsub }, connection),
   };
 }
 
@@ -142,7 +145,7 @@ export function githubAppRoutes(deps: AppDeps) {
   const session = requireSession(deps.auth);
   // GitHub's returns are browser navigations: the sign-in page first where there's no session. The install return
   // started on the phone needs none: it only hands what GitHub sent back to the app.
-  const navigation = signInFirst(deps.auth, deps.config.PUBLIC_URL);
+  const navigation = signInFirst(deps.auth);
   app.use("/organizations/*", session);
   app.use("/github-app/*", (c, next) => {
     if (c.req.path.endsWith("/github-app/callback")) return next();
@@ -178,6 +181,10 @@ export function githubAppRoutes(deps: AppDeps) {
             installations: z.array(Installation),
             setup: Setup.nullable(),
             ownerCreates: z.boolean(),
+            polled: z.boolean().openapi({
+              description:
+                "GitHub's webhook doesn't reach this server (or the app has no webhook secret), so agents read GitHub every minute instead, on the repositories they worked on.",
+            }),
           }),
         ),
         ...errors,
@@ -200,6 +207,7 @@ export function githubAppRoutes(deps: AppDeps) {
           installations: rows.map(githubAppInstallationView),
           setup: holder ? await setupOf(holder) : null,
           ownerCreates,
+          polled: await githubPolls(install.app, deps.config.PUBLIC_URL),
         },
         200,
       );
@@ -404,7 +412,7 @@ export function githubAppRoutes(deps: AppDeps) {
       if (!q.state && q.installation_id && q.setup_action === "install") return fail("installed_outside");
       if (!q.state || !q.code || !q.installation_id) return fail("failed");
       const user = c.get("user") ?? (await sessionUser(deps.auth, c.req.raw.headers));
-      if (!user) return c.redirect(signInPage(deps.config.PUBLIC_URL, c.req.url), 302);
+      if (!user) return c.redirect(signInPage(c.req.url), 302);
       try {
         const { returnTo } = await completeGitHubAppInstall(install, user, {
           state: q.state,
