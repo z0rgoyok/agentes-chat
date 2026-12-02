@@ -29,6 +29,7 @@ import {
   codeSuggestionOf,
   consultsIn,
   desktopTrailOf,
+  dropLocalVoice,
   fileConversationOf,
   heldRowsIn,
   inMainTimeline,
@@ -39,6 +40,7 @@ import {
   messageLiveRef,
   OPEN_THREAD,
   PAGE_AHEAD_SCREENS,
+  retryVoice,
   runsInChannel,
   type StreamsState,
   sendHelpers,
@@ -140,7 +142,7 @@ import { dayLabel, formatClock, formatFullDate, formatTime } from "@agenteschat/
 import { agentGrammar } from "@agenteschat/client/lib/grammar";
 import { useHeldWhile } from "@agenteschat/client/lib/hold";
 import { issueTakenOf, issueWorkOf, taskConversationOf } from "@agenteschat/client/lib/issues";
-import { workAnchorBody, workContinuable, workIsOver } from "@agenteschat/client/lib/long-work";
+import { handedReportsShown, workAnchorBody, workContinuable, workIsOver } from "@agenteschat/client/lib/long-work";
 import { supersededBrainNotices } from "@agenteschat/client/lib/machine-outages";
 import { hasWideBlock } from "@agenteschat/client/lib/markdown";
 import { isMediaAfterReply, isMediaAlone, messageMediaOf, quoteText } from "@agenteschat/client/lib/media";
@@ -286,7 +288,7 @@ import { ArtifactCard } from "@/components/artifacts/ArtifactCard";
 import { objectUrls } from "@/components/artifacts/FileView";
 import { ImageMaking } from "@/components/artifacts/ImageMaking";
 import { ImageSet } from "@/components/artifacts/viewer-context";
-import { HandedWorkLine, MessageWorkLine } from "@/components/BackgroundWork";
+import { HandedWorkLines, MessageWorkLine } from "@/components/BackgroundWork";
 import { usePlanToast } from "@/components/BillingLinkButton";
 import { HeldBrowserCard, RunBrowserCard, useHeldTakeover } from "@/components/browser/BrowserCard";
 import { BrowserHandoffCard } from "@/components/browser/BrowserHandoffCard";
@@ -444,6 +446,7 @@ import { onAgentPanel, takeAgentPanel } from "@/lib/agent-panel-ask";
 import { onChannelDetails, takeChannelDetails } from "@/lib/channel-details";
 import { inTextField, selectingIn } from "@/lib/context-menu";
 import { desktopPlatform, thisMac, useDocumentTitle } from "@/lib/desktop";
+import { reportError } from "@/lib/error-reports";
 import { holdOnScreen } from "@/lib/island";
 import { composes, typingInField } from "@/lib/keys";
 import { lookOf } from "@/lib/look";
@@ -454,6 +457,7 @@ import { useValueStore } from "@/lib/value-store";
 import {
   useChannelRealtime,
   useDismissRun,
+  useIntentSender,
   useLive,
   useLiveStore,
   useOpenedConversation,
@@ -948,7 +952,8 @@ function ChannelView({
   const arrival = useArrival(channel);
   const arriving = arrival.show && !thread;
   const sendTyping = useTypingSender(channel.id, thread?.id);
-  useOpenedConversation(channel.id, thread?.id, Boolean(chrome?.dmAgentId || thread));
+  useOpenedConversation(channel.id, thread?.id);
+  const sendIntent = useIntentSender(channel.id, thread?.id);
   // ⌘K "Pedir a um agente" leaves the text for this DM's composer.
   const draftKey = chrome?.dmAgentId ? `agent:${chrome.dmAgentId}` : null;
   // What I typed and didn't send stays in this browser: switching conversations or reloading keeps it. Only the box
@@ -1319,10 +1324,11 @@ function ChannelView({
   const { send, retry } = sendHelpers(post);
   const sendVoice = useSendVoice(org.id, channel.id, {
     me: { id: me.user.id },
+    // The recording stays on its "Não enviada" row, which says why and sends it again: only the plan's way out shows
+    // here. A failure on our side goes to the error reports (the server's own report has the request).
     onRefused: (error) => {
-      const code = errorCode(error);
-      if (code === "voice.plan") planToast(t("voice.plan"));
-      else toast.show(code === "voice_limit" ? t("voice.limit") : errorText(t, error), "error");
+      if (errorCode(error) === "voice.plan") planToast(t("voice.plan"));
+      if (error instanceof ApiError && error.status >= 500) reportError(error);
     },
   });
 
@@ -1493,16 +1499,18 @@ function ChannelView({
           (!thread.context || m.local || (m.id !== thread.id && m.createdAt > thread.createdAt)),
       );
       const passed = supersededBrainNotices(list);
+      const told = handedReportsShown(list);
       return buildTimeline(
-        list.filter((m) => !passed.has(m.id)),
+        list.filter((m) => !passed.has(m.id) && !told.has(m.id)),
         [],
         [],
       );
     }
     const visible = channelList?.visible ?? [];
     const passed = supersededBrainNotices(visible);
+    const told = handedReportsShown(visible);
     const items = buildTimeline(
-      visible.filter((m) => !passed.has(m.id)),
+      visible.filter((m) => !passed.has(m.id) && !told.has(m.id)),
       [],
       [],
     );
@@ -2279,6 +2287,8 @@ function ChannelView({
 
   // Files for the next message: uploaded to the Drive (this channel) right away; sending waits for them.
   const [files, setFiles] = useState<PendingFile[]>([]);
+  // The box's files a voice take carried, by their uploaded ids: "Apagar gravação" puts them back.
+  const sentWithVoice = useRef(new Map<string, PendingFile>());
   const uploadFailed = useUploadFailed();
   // Thumbnails are object URLs: freed when a file leaves the composer and when the page goes.
   const previews = useRef(new Set<string>());
@@ -2389,24 +2399,29 @@ function ChannelView({
     setDraft("");
     const meta = localMeta(quote, quote ? dir.authorName(quote.author, quote.meta) : "", attached);
     setQuote(null);
-    // About what is selected in the file beside it (ADR 0199): the message carries it, then the quote goes. A comment
-    // on a picture, a video or a PDF uploads its pictures of the place first (ADR 0208), so only a sent one keeps them.
-    const file = fileHere?.about ? fileHere : null;
-    const about = file?.about ?? null;
-    const prepared = about && file?.prepareAbout ? file.prepareAbout(about) : null;
-    file?.dropAbout();
-    const go = (selection: LiveSelection | null) => {
-      if (file && selection) {
-        meta.liveRef = { artifactId: file.artifactId, kind: file.kind, title: file.title, selection };
-      }
+    withAbout((liveRef) => {
+      if (liveRef) meta.liveRef = liveRef;
       // From the thread panel or page: the reply makes it a "Responder" thread (out of the channel's timeline).
       if (thread && chrome?.openThread) meta[OPEN_THREAD] = true;
       // "Parar e mandar" (⌘↵): the agent drops the step it is on and reads this now.
       send(text, thread ? thread.id : null, meta, opts?.interrupt ? { steer: "now" } : undefined);
-    };
-    if (prepared) void prepared.then(go, () => go(about));
-    else go(about);
+    });
     dropFiles(() => false);
+  };
+  // About what is selected in the file beside it (ADR 0199): whatever is sent next carries it (text, a recording, a
+  // GIF), then the chip goes. A comment on a picture, a video or a PDF uploads its pictures of the place first
+  // (ADR 0208), so only a sent one keeps them.
+  const withAbout = (
+    go: (liveRef: { artifactId: string; kind: string; title: string; selection: LiveSelection } | null) => void,
+  ) => {
+    const file = fileHere?.about ? fileHere : null;
+    const about = file?.about ?? null;
+    const prepared = about && file?.prepareAbout ? file.prepareAbout(about) : null;
+    file?.dropAbout();
+    const carry = (selection: LiveSelection | null) =>
+      go(file && selection ? { artifactId: file.artifactId, kind: file.kind, title: file.title, selection } : null);
+    if (prepared) void prepared.then(carry, () => carry(about));
+    else carry(about);
   };
   // A GIF or a sticker from the picker (ADR 0091): one click sends it here, as a message of its own (no text), shown
   // at once like any message I send. The tabs read the latest handler, so they stay the same across keystrokes.
@@ -2419,7 +2434,10 @@ function ChannelView({
     };
     setQuote(null);
     if (thread && chrome?.openThread) meta[OPEN_THREAD] = true;
-    send("", thread ? thread.id : null, meta);
+    withAbout((liveRef) => {
+      if (liveRef) meta.liveRef = liveRef;
+      send("", thread ? thread.id : null, meta);
+    });
   };
   const sendMedia = useCallback((media: MessageMedia) => sendMediaNow.current(media), []);
   const mediaTabs = useMediaTabs(sendMedia);
@@ -2458,24 +2476,25 @@ function ChannelView({
             else if (text) setDraft("");
             const sentFiles = files.filter((f) => f.status === "done" && f.ref);
             const uploading = setInterval(() => sendTyping(undefined, "voice", true), 1000);
-            void sendVoice({
-              blob,
-              durationMs,
-              peaks,
-              threadId: thread ? thread.id : null,
-              replyTo: quote?.id ?? null,
-              language: i18n.language.split("-")[0] ?? null,
-              text,
-              meta: localMeta(quote, quote ? dir.authorName(quote.author, quote.meta) : "", attached),
-            })
-              .then((went) => {
-                // Refused: what was typed and attached comes back to the box (thumbnails as icons: theirs are freed).
-                if (went) return;
-                if (text) setDraft((now) => joinDrafts(text, now));
-                if (sentFiles.length > 0)
-                  setFiles((now) => [...sentFiles.map((f) => ({ ...f, preview: undefined })), ...now]);
-              })
-              .finally(() => clearInterval(uploading));
+            const meta = localMeta(quote, quote ? dir.authorName(quote.author, quote.meta) : "", attached);
+            const openThread = Boolean(thread && chrome?.openThread);
+            // A failed send keeps the recording, with what was typed and attached, on its own "Não enviada" row.
+            withAbout((liveRef) => {
+              if (liveRef) meta.liveRef = liveRef;
+              void sendVoice({
+                blob,
+                durationMs,
+                peaks,
+                threadId: thread ? thread.id : null,
+                replyTo: quote?.id ?? null,
+                language: i18n.language.split("-")[0] ?? null,
+                text,
+                meta,
+                liveRef: liveRef ? { artifactId: liveRef.artifactId, selection: liveRef.selection } : null,
+                openThread,
+              }).finally(() => clearInterval(uploading));
+            });
+            for (const f of sentFiles) if (f.ref) sentWithVoice.current.set(f.ref.id, f);
             if (sentFiles.length > 0) dropFiles((f) => !sentFiles.includes(f));
           },
           onNotice: (notice: VoiceNotice) => {
@@ -2488,7 +2507,7 @@ function ChannelView({
                 });
               else toast.show(t("voice.blockedWeb"), "error");
             } else {
-              toast.show(t(`voice.${notice}`), notice === "deleted" ? undefined : "error");
+              toast.show(t(`voice.${notice}`), "error");
             }
           },
           labels: {
@@ -2658,9 +2677,24 @@ function ChannelView({
     },
     retry: (local) => {
       stick.current = true;
+      // A recording goes again from this tab's copy of it, never as text.
+      if (voiceOf(local.meta)) {
+        if (!retryVoice(local.clientId)) dropLocalVoice(qc, org.id, channel.id, local.clientId ?? "");
+        return;
+      }
       retry(local);
     },
     editUnsent: (local) => {
+      if (voiceOf(local.meta)) {
+        dropLocalVoice(qc, org.id, channel.id, local.clientId ?? "");
+        // What was attached to the take comes back to the box too (thumbnails as icons: theirs were freed).
+        const back = artifactRefs(local.meta).flatMap((ref) => {
+          const f = sentWithVoice.current.get(ref.id);
+          sentWithVoice.current.delete(ref.id);
+          return f ? [{ ...f, preview: undefined }] : [];
+        });
+        if (back.length > 0) setFiles((now) => [...back, ...now]);
+      }
       qc.setQueryData<MessageType[]>(keys.messages(org.id, channel.id), (list) =>
         list?.filter((m) => m.id !== local.id),
       );
@@ -3196,6 +3230,7 @@ function ChannelView({
                                 onTyped={(v) => {
                                   if (v.trim()) sendTyping(v);
                                 }}
+                                onFocus={() => sendIntent("focus")}
                                 header={
                                   quote ? (
                                     <>
@@ -3292,6 +3327,7 @@ function ChannelView({
                                   search: mentionSearch,
                                   listLabel: t("mentions.list"),
                                   onPick: (item) => {
+                                    if (item.key.startsWith("agent:")) sendIntent("mention", item.key.slice(6));
                                     // Only a channel's list carries the note (a DM takes no new member).
                                     if (item.note && item.key.startsWith("agent:")) setOffer(item.key.slice(6));
                                   },
@@ -5191,6 +5227,12 @@ export const TimelineMessage = memo(function TimelineMessage({
                 >
                   {t(sendNeedsEdit(m.sendFailure) ? "channel.editSend" : "channel.retrySend")}
                 </button>
+                {/* A recording that didn't go stays until it goes or the person lets it go. */}
+                {voice && !sendNeedsEdit(m.sendFailure) && (
+                  <button type="button" className="ac-link" onClick={() => actions?.editUnsent(m)}>
+                    {t("voice.discard")}
+                  </button>
+                )}
               </div>
             )}
             {m.author.type === "agent" && !m.local && <AgentActionReceipts message={m} />}
@@ -5314,10 +5356,8 @@ export const TimelineMessage = memo(function TimelineMessage({
                 inThread={!inChannel && (m.threadId ?? m.id) === (m.longWork.threadId ?? m.longWork.anchorMessageId)}
               />
             )}
-            {/* Work this run handed over, reporting here: one line each, under the reply that handed it. */}
-            {handedWorks.map((w) => (
-              <HandedWorkLine key={w.id} work={w} />
-            ))}
+            {/* Work this run handed over, reporting here: its lines under the reply that handed it. */}
+            {handedWorks.length > 0 && <HandedWorkLines works={handedWorks} />}
             {/* A "Responder" thread went on from here: its line (opens the panel). */}
             {threadLine && <ThreadReplyLine thread={threadLine.thread} count={threadLine.count} />}
             {/* Its agents answer in its thread (ADR 0214) and no reply is there yet: who is replying. */}

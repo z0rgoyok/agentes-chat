@@ -115,6 +115,8 @@ import {
   getAgentCached,
   hubBrainLink,
   INTEGRATION_DELIVERY_JOB,
+  type IntentSignal,
+  type IntentWhere,
   type IntentWriter,
   isAgentesCloud,
   type JobDeps,
@@ -125,12 +127,15 @@ import {
   type McpConnect,
   messageRouter,
   missionTurnPermissions,
+  noteWakeIntent,
   notifyOwnerOnBudget,
   OpencodeBrain,
   officeLiveExporter,
   outboundFetch,
+  ownMcpFields,
   platformCapJudge,
   prepareAgentCode,
+  probeMcpServer,
   publishUserEvent,
   queueBudgetEmail,
   type ResolveHost,
@@ -147,6 +152,7 @@ import {
   type SkillDeps,
   type StorageDeps,
   setLiveExporter,
+  settleConnectCards,
   setWorkOrgCap,
   shareSavedFile,
   smallModelFor,
@@ -338,6 +344,8 @@ export function buildEngine(o: EngineOptions) {
     http: o.http,
     connect: withComposio(o.mcpConnect ?? connectOverHttp, composio),
     composio,
+    onConnected: (connection: Parameters<typeof settleConnectCards>[1]) =>
+      void settleConnectCards({ db, pubsub: adapters.pubsub }, connection),
   };
   const storage: StorageDeps = {
     db,
@@ -354,6 +362,7 @@ export function buildEngine(o: EngineOptions) {
     replicaId: o.replicaId,
     readyEmail: adapters.email.delivers ? { publicUrl: config.PUBLIC_URL, gateway } : null,
     errors: o.errors,
+    keyWrappers,
   });
   // Live files (ADR 0196): the documents this process hosts, for people's sockets and for agents' tools, which may run
   // in any process. A change crosses processes through the database and pub/sub, so it names this one (`replicaId`).
@@ -533,6 +542,7 @@ export function buildEngine(o: EngineOptions) {
         context,
         catalog: { oauthApps: connectorDeps.oauthApps, mail: adapters.mail, composio },
         server: { publicUrl: config.PUBLIC_URL, secret: config.AGENTES_SECRET },
+        probe: (url) => probeMcpServer({ ...connectorDeps, resolveHost: o.resolveHost }, url),
       }),
       createIssueToolSource(artifacts),
       // Dashboards and widgets (ADR 0135 §10): boards for the person, and a widget run's only voice (`update_widget`).
@@ -741,9 +751,13 @@ export function buildEngine(o: EngineOptions) {
    * (ADR 0173); a mission's turn follows the mission's own setting.
    */
   const turnPermissions = async (turn: BrainTurn): Promise<BrainTurnRequest["permissions"]> =>
-    // The team's right hand on a plan, and a run an app's message started: our tools and nothing else (ADR 0137 §4,
-    // ADR 0252).
-    (await locksTurn(db, await getAgentCached(db, turn.orgId, turn.agentId), turn))
+    // The team's right hand on a plan, a run an app's message started, and an agent whose Run code or computer's
+    // Commands switch is off: our tools and nothing else (ADR 0137 §4, ADR 0252 and its addendum).
+    (await locksTurn(db, await getAgentCached(db, turn.orgId, turn.agentId), {
+      ...turn,
+      machineId: turn.session?.machineId,
+      computer: true,
+    }))
       ? RIGHT_HAND_TURN
       : ((await missionTurnPermissions(db, turn)) ?? {
           mode: "work",
@@ -775,6 +789,7 @@ export function buildEngine(o: EngineOptions) {
         permissions: turnPermissions,
         keepAlive: !run.background,
         prepare: prepareCode,
+        ownMcp: (turn, agent, warm, signal) => ownMcpFields({ db, vault, hub: machineHub }, turn, agent, warm, signal),
       }),
     codex: (_agent, run, setup) =>
       new CodexBrain({
@@ -1027,6 +1042,8 @@ export function buildEngine(o: EngineOptions) {
     jevKey,
     /** Likewise: the server's GitHub App (ADR 0156). */
     githubApp,
+    /** That app and GitHub's REST API, for the poller on a server GitHub's webhook doesn't reach. */
+    githubAccess: githubAppAccess,
     /** Likewise: the speech engines, read before the first voice message. */
     speech,
     /** The helper on this computer (null on agentes.chat's servers). */
@@ -1034,6 +1051,8 @@ export function buildEngine(o: EngineOptions) {
     voice,
     /** A person typing where an agent on Claude Code answers: its CLI starts now (`warmWhileTyping`). */
     warmWhileTyping: (where: Parameters<typeof warmWhileTyping>[1]) => warmWhileTyping(jobDeps, where),
+    /** A sign from a person's app that a message to an agent comes soon: its computer wakes on a guess. */
+    noteWakeIntent: (signal: IntentSignal, where: IntentWhere) => noteWakeIntent(jobDeps, signal, where),
   };
 }
 

@@ -707,7 +707,16 @@
               const pulled = [kids[i], kids[j]].some(
                 (k) => parseFloat(style(k).marginTop) < 0 || parseFloat(style(k).marginLeft) < 0,
               );
-              if (ox > 2 && oy > 2 && !pulled)
+              // Two placed in the same cell of a grid are a stack on purpose (a deck of cards, layers): one covers the other.
+              const a1 = style(kids[i]);
+              const b1 = style(kids[j]);
+              const stacked =
+                s.display.includes("grid") &&
+                a1.gridRowStart !== "auto" &&
+                a1.gridColumnStart !== "auto" &&
+                a1.gridRowStart === b1.gridRowStart &&
+                a1.gridColumnStart === b1.gridColumnStart;
+              if (ox > 2 && oy > 2 && !pulled && !stacked)
                 out.push({
                   rule: "overlap",
                   node: kids[i],
@@ -2167,8 +2176,8 @@
       }
     },
     /**
-     * Buttons side by side stand 8 apart (rule 8): two plated ones, or two icon buttons' plates (a glyph's plate is its
-     * box less its air, `.ac-btn--glyph`), in a row of actions (`.ac-acts`) too. A ghost with words reads by its words
+     * Buttons side by side stand 8 apart (rule 8): two plated ones, or two icon buttons' plates (each its whole box, a
+     * glyph's too: `.ac-btn--glyph`), in a row of actions (`.ac-acts`) too. A ghost with words reads by its words
      * (`.ac-acts`), and the parts of one
      * control (a split button, a segmented control, a token's ×, an event pill's actions, a message's bar) are drawn
      * as one, and so are the strips of format toggles (the composer's and the wiki editor's) and the composer's own

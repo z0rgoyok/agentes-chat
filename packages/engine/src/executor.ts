@@ -7,6 +7,7 @@ import {
   type PubSub,
   saysDiskFull,
   sharedLoginRefused,
+  USAGE_PROBE_KINDS,
 } from "@agenteschat/adapters";
 import {
   and,
@@ -267,6 +268,7 @@ import {
 } from "./events";
 import { type Feedback, queueFeedback } from "./feedback";
 import type { PendingFeedbackOffer } from "./feedback-offers";
+import { deliverySummary } from "./first-delivery";
 import { comesBackHere, FOLLOW_UP_TOOL, wakesLater } from "./follow-through";
 import { cutText, hasQuestionMark } from "./format";
 import type { ModelGateway } from "./gateway";
@@ -341,6 +343,7 @@ import { routineCreatorOf, wikiPersonOf } from "./requester";
 import { usesRespanPricing } from "./respan-pricing";
 import {
   isRightHand,
+  locksTurn,
   RIGHT_HAND_AUTO,
   type RightHandStandIn,
   rightHandNoAiReason,
@@ -571,6 +574,8 @@ export interface EngineDeps {
   blockSpec?: BlockSpecReader;
   gateway: ModelGateway;
   pubsub: PubSub;
+  /** The server's log, for failures nobody else hears (live steering's). */
+  log?: { warn(message: string, data?: Record<string, unknown>): void };
   /** The output cap of an agent's model call (`AGENT_MAX_OUTPUT_TOKENS`); absent: the model's own (`agentOutputTokens`). */
   maxOutputTokens?: number;
   /** Overrides the model's context window from the catalog (tests). */
@@ -920,6 +925,8 @@ export interface Transcript {
    * `SPILL_AFTER_MS`, not on every retry of its line.
    */
   spillLookedAt?: number;
+  /** Computers a spilled turn couldn't think on (`spillOver`): never spilled to again by this run. */
+  spillRefused?: string[];
   /** Its plan's limit moved it to the next account in the workspace's order (ADR 0041 §6), in a session of its own there. */
   accountMove?: AccountMove;
   /**
@@ -1731,8 +1738,11 @@ async function executeRunInner(
       reportMessage = null;
       await recordRoutineReportMessage({ db, pubsub: deps.pubsub }, { orgId: run.orgId, ...posted }).catch(() => {});
     }
-    // The turn's bridge tokens die with it (a resumed turn gets a new one).
-    if (brainPlan && brainPlan.kind !== "model") await revokeRunToolTokens(db, { runId: run.id }).catch(() => {});
+    // The turn's bridge tokens die with it (a resumed turn gets a new one). Not on a dropped computer: the runner
+    // holds that turn and takes it over when the run is claimed again, still calling with the token it started with.
+    if (brainPlan && brainPlan.kind !== "model" && computer !== "away") {
+      await revokeRunToolTokens(db, { runId: run.id }).catch(() => {});
+    }
     if (status === "done" || status === "failed" || status === "canceled") {
       await deps.releaseRunPhones?.(run).catch(() => {});
       // Its one message was its answer: it ends in the main timeline, as it was asked (ADR 0261).
@@ -2436,6 +2446,8 @@ async function executeRunInner(
   const triggerMessage = trigger ?? topTrigger ?? (await getMessage(db, run.orgId, run.triggerMessageId));
   const triggerNotice = (triggerMessage?.meta?.notice as { kind?: unknown } | undefined)?.kind;
   const wokenByResult = triggerNotice === "proposal_result" || triggerNotice === "wait_result";
+  /** Woken by a person's first delivery (`first-delivery.ts`): its replies carry `meta.firstDelivery`. */
+  const firstDelivery = triggerNotice === "first_delivery";
   if (
     !ctx.confidential &&
     isConfidential(triggerMessage?.meta) &&
@@ -2784,6 +2796,8 @@ async function executeRunInner(
         ...(files ? { artifacts: files } : {}),
         ...runMeta,
         ...tagged,
+        // The first delivery a person waits for (ADR 0264 addendum): each of its replies says so, with its one line.
+        ...(firstDelivery && !note ? { firstDelivery: { summary: deliverySummary(said) } } : {}),
         ...(readOutside && !note ? { readOutside: true } : {}),
         work,
         ...(teamChecks.length > 0 ? { teamChecks } : {}),
@@ -3866,8 +3880,14 @@ async function executeRunInner(
     const read = async () => {
       const names = new Set([...granted, ...tools].map((x) => x.name));
       const own =
-        // The right hand's turn is locked (`RIGHT_HAND_TURN`): a nudge toward shell or files would get it killed.
-        plan.kind === "model" || isRightHand(agent)
+        // A locked turn (`locksTurn`): a nudge toward shell or files would get it killed.
+        plan.kind === "model" ||
+        (await locksTurn(db, agent, {
+          orgId: run.orgId,
+          runId: run.id,
+          machineId: plan.session?.machineId,
+          computer: true,
+        }))
           ? []
           : // The web is ours on every brain (`web_search`, `web_fetch`, in `turnMeans`).
             ["your computer's own tools: shell and files"];
@@ -4350,6 +4370,8 @@ async function executeRunInner(
     await db.update(agentRuns).set({ brainSessionId: t.freshSession }).where(eq(agentRuns.id, run.id));
   };
 
+  /** The plan on its own computer, while this claim's fresh turn thinks on another one (`spillOver`). */
+  let spillHome: BrainPlan | null = null;
   /**
    * Devices as extra capacity (ADR 0233): the run's fresh turn thinks on another computer that helps, while its own is
    * full (`cause` "full") or away ("away"). Replies, agents' asks, routines and long work at its start; never a
@@ -4375,10 +4397,11 @@ async function executeRunInner(
       await runAuthority(db, { ...run, transcript: transcript as unknown as Record<string, unknown> }),
     );
     const session = { id: Bun.randomUUIDv7() };
-    const found = await spillTarget(deps, agent, plan, personId, session, cause === "chosen");
+    const found = await spillTarget(deps, agent, plan, personId, session, cause === "chosen", transcript.spillRefused);
     if (!found) return false;
     delete transcript.spillLookedAt;
     await db.update(agentRuns).set({ brainSessionId: session.id }).where(eq(agentRuns.id, run.id));
+    spillHome = plan;
     plan = found.plan;
     transcript.spill = {
       from: home,
@@ -4426,6 +4449,21 @@ async function executeRunInner(
     const from = plan.kind;
     if (from === "model") return "no";
     const t = transcript as Transcript;
+    // The computer that helps can't think for it after all (its plan not signed in or its CLI missing there, its limit,
+    // gone): its own computer takes the fresh turn back, and that computer isn't tried again for this run. Only its own
+    // computer's state decides whether it has an AI. Waiting for room there stays a wait in that line, and once a turn
+    // thought or ran a tool there, the run stays with that computer's session.
+    if (spillHome && t.spill && u.code !== "busy" && computerTurns === 0 && !t.interruptedTurn) {
+      const refused = t.spill.to;
+      t.spillRefused = [...new Set([...(t.spillRefused ?? []), refused])];
+      plan = spillHome;
+      spillHome = null;
+      delete t.spill;
+      if (plan.session)
+        await db.update(agentRuns).set({ brainSessionId: plan.session.id }).where(eq(agentRuns.id, run.id));
+      later(() => addRunStep(db, run, "context", { spillBack: { from: refused, code: u.code } }));
+      return "moved";
+    }
     // The account's limit (not one model's): the next account in the order takes the turn, the right hand's too.
     const next =
       u.code === "plan_limit" && !u.scope
@@ -5199,12 +5237,18 @@ async function executeRunInner(
                             known ? "plan_limit_cut" : "plan_limit_cut_unknown",
                             `I stopped at the ${name} plan's limit. I'll pick up where I left off ${known ? "when" : "as soon as"} it resets.`,
                           ]
-                        : [
-                            known ? "plan_limit_wait" : "plan_limit_wait_unknown",
-                            known
-                              ? `The ${name} plan hit its limit. I'll answer when it resets. If it's freed sooner on ${name}, I'll notice and answer right away.`
-                              : `The ${name} plan hit its limit. I'll answer as soon as it resets.`,
-                          ];
+                        : !known
+                          ? [
+                              "plan_limit_wait_unknown",
+                              `The ${name} plan hit its limit. I'll answer as soon as it resets.`,
+                            ]
+                          : // Only a plan whose usage is read can be seen freed before its reset.
+                            USAGE_PROBE_KINDS.some((k) => k === plan.kind)
+                            ? [
+                                "plan_limit_wait",
+                                `The ${name} plan hit its limit. I'll answer when it resets. If it's freed sooner on ${name}, I'll notice and answer right away.`,
+                              ]
+                            : ["plan_limit_wait_reset", `The ${name} plan hit its limit. I'll answer when it resets.`];
           const m = await post(
             tx,
             replyThreadId,
@@ -5449,7 +5493,7 @@ async function executeRunInner(
   // Live steering (`live-steer.ts`): while a computer turn is in flight, a person's message goes to it
   // (read at its next tool boundary) instead of waiting for the turn's end; any other time, it waits.
   steerGate.close();
-  const live = listenLiveSteering({ db, pubsub: deps.pubsub }, run, replyThreadId, {
+  const live = listenLiveSteering({ db, pubsub: deps.pubsub, log: deps.log }, run, replyThreadId, {
     take: takeSteering,
     workId: () => run.workId,
     onHanded: (ids) => {

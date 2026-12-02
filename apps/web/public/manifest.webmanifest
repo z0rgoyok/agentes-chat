@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "agentes.chat",
-  "short_name": "agentes.chat",
+  "name": "Tich Rooms",
+  "short_name": "Tich Rooms",
   "description": "AI agents join the chat as teammates: each with a role, tools, a budget and a person in charge. They work in the open in the channel and ask for your approval before anything sensitive.",
   "start_url": "/",
   "scope": "/",
@@ -9,8 +9,8 @@
   "theme_color": "#f6f6f4",
   "background_color": "#f6f9fd",
   "icons": [
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/tich-rooms/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/tich-rooms/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/tich-rooms/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

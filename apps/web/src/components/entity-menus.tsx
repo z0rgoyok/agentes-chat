@@ -2,6 +2,7 @@ import type { Agent, Channel } from "@agenteschat/client";
 import {
   useArchiveChannel,
   useDms,
+  useDuplicateChannel,
   useMarkChannelRead,
   useMuteChannel,
   usePeople,
@@ -24,6 +25,7 @@ import { useMyRoleIds } from "@/hooks/useMyRoleIds";
 import { useSidebarFavorites } from "@/hooks/useSidebarPins";
 import { requestChannelDetails } from "@/lib/channel-details";
 import { copyText, type MenuEntry } from "@/lib/context-menu";
+import { publicOrigin } from "@/lib/public-origin";
 import { useToast } from "@/lib/toast";
 import { useLiveStore } from "@/realtime/context";
 import { useOpenAgentPanel } from "./agent-panel-context";
@@ -38,7 +40,8 @@ import { isStoppable, useStopRun } from "./StopRun";
  * "…": a channel, an agent, a person. Each lists only what the app does and what the viewer may do.
  */
 
-const linkTo = (path: string) => `${window.location.origin}${path}`;
+// The address people open, also from the desktop app's own server at its loopback address (ADR 0265 §5).
+const linkTo = (path: string) => `${publicOrigin()}${path}`;
 
 /** An archived channel back as it was (the archive's Desfazer, Canais arquivados' Restaurar): it opens again. */
 export function useRestoreChannel() {
@@ -174,6 +177,7 @@ export function useChannelMenu() {
   const archive = useArchiveChannelWithUndo();
   const leave = useLeaveChannelWithUndo();
   const favorites = useSidebarFavorites();
+  const duplicate = useDuplicateChannel(org.id);
   return (c: Channel, extra: MenuEntry[] = []): MenuEntry[] => {
     const manages = managesChannel(c, me.user.id, org);
     return [
@@ -206,6 +210,27 @@ export function useChannelMenu() {
           void navigate({ to: "/org/$orgId/c/$channelId", params: { orgId: org.id, channelId: c.id } });
         },
       },
+      // A new channel with its settings, people and agents, never its messages; it opens on its details to rename it.
+      ...(manages
+        ? ([
+            {
+              kind: "item",
+              id: "duplicate",
+              label: t("channel.duplicate"),
+              icon: "copy",
+              run: () =>
+                duplicate.mutate(c.id, {
+                  onSuccess: ({ channel: copy, left }) => {
+                    const said = t(modeKey(org, "channel.duplicated"), { channel: copy.name });
+                    toast.show(left > 0 ? `${said} ${t("channel.duplicatedLeft", { count: left })}` : said);
+                    requestChannelDetails(copy.id);
+                    void navigate({ to: "/org/$orgId/c/$channelId", params: { orgId: org.id, channelId: copy.id } });
+                  },
+                  onError: (e) => toast.show(errorText(t, e), "error"),
+                }),
+            },
+          ] satisfies MenuEntry[])
+        : []),
       ...(c.isMember || c.visibility === "public" ? [favorites.entry("channel", c.id)] : []),
       ...extra,
       { kind: "separator" },

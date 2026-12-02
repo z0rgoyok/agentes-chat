@@ -7,7 +7,7 @@ import type { MergeDone } from "./command-policy";
  */
 
 /** Bumped on breaking changes; the server refuses runners older than `MIN_RUNNER_PROTOCOL`. */
-export const MACHINE_PROTOCOL_VERSION = 97;
+export const MACHINE_PROTOCOL_VERSION = 100;
 export const MIN_RUNNER_PROTOCOL = 1;
 /** From this protocol on, requests carry `agent` and each agent works in its own folder. */
 export const AGENT_FOLDERS_PROTOCOL = 2;
@@ -831,7 +831,11 @@ export const OS_PERMISSION_LABELS: Record<OsPermission, string> = {
  * person was asked there, and it goes on once they allow it. Never a workaround: the permission is the person's call.
  */
 export const permissionWaitText = (name: string, permission: OsPermission) =>
-  `Waiting for permission on ${name}: this needs ${OS_PERMISSION_LABELS[permission]}, and the agentes.chat app there is asking the person now. Tell them what it is for in one line; once they allow it, run the same command again. Don't look for a way around it.`;
+  `Waiting for the person to allow ${OS_PERMISSION_LABELS[permission]} on ${name}: the agentes.chat app there is asking them now. Don't ask them in chat and don't run it again: you'll be told here once it is allowed, then run the same command again. Say in one line what it is waiting on. Don't look for a way around it.`;
+
+/** What the agent that waited is told once the person allowed `permission` on the computer `name`. */
+export const permissionAllowedText = (name: string, permission: OsPermission) =>
+  `${OS_PERMISSION_LABELS[permission]} is allowed on ${name} now: run the command that waited on it again and go on.`;
 
 /** At most this many waits are kept and told; a trigger is cut to `PERMISSION_TRIGGER_CHARS`. */
 export const PERMISSION_NEEDS_MAX = OS_PERMISSIONS.length;
@@ -898,6 +902,81 @@ export const PERSON_APPS_PROTOCOL = 94;
  * turns it on at connect, `egress.proxy` when the computer's role changes. The server sends neither to an older runner.
  */
 export const EGRESS_PROXY_PROTOCOL = 95;
+/**
+ * From this protocol on (ADR 0262): a proxy the workspace chose for its agents (the computer's own, else the
+ * workspace's) comes in `welcome.proxy` and again in `proxy.set` when it changes. Its agents' web connections go through
+ * it before a lent internet and the usual way, and never fall back to them: the managed computer's guard socket and a
+ * borrowing computer's loopback proxy alike, which then runs on any computer. Its user and password stay in the
+ * runner's memory; agents' processes are told the loopback address only.
+ */
+export const CUSTOM_PROXY_PROTOCOL = 98;
+/**
+ * From this protocol on (ADR 0032, addendum 2026-12-01): a `work` turn with `personalMcp` loads the owner's user
+ * settings only (`--setting-sources user`), never the folder's `.claude/settings*.json` or `.mcp.json`, which the agent
+ * can write. Older runners loaded every source there, so the server asks only this protocol or later for it.
+ */
+export const OWN_MCP_PROTOCOL = 99;
+/**
+ * From this protocol on (ADR 0032, addendum 2026-12-02): the runner reports the names of the owner's user-scope MCP
+ * servers (`executors.claude.mcpServers`, never their commands, env or headers) and a `work` turn takes `localMcp`, the
+ * agent's picked servers, which the runner copies from the owner's `~/.claude.json` into the turn's own MCP config. The
+ * turn keeps `--strict-mcp-config` and no settings source, so the owner's allow rules and hooks never load, and every
+ * tool of those servers reaches our permission prompt. A server with Vault keys starts through the runner
+ * (`mcp --relay-local`), with the keys in its own environment only (ADR 0144 addendum 2026-12-02). A saved sign-in
+ * takes them too. Older runners keep `personalMcp`, every server or none.
+ */
+export const LOCAL_MCP_PROTOCOL = 100;
+/** Most servers a computer reports, and most Vault keys one server takes. */
+export const LOCAL_MCP_LIMITS = { servers: 40, keys: 10, needs: 20 } as const;
+/** A server's name as `claude mcp add` takes it, and a variable's name. */
+export const LOCAL_MCP_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+export const LOCAL_MCP_VAR = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
+/**
+ * A server name its tools can't pass for another server's. Claude Code names them `mcp__<name>__<tool>`, with each
+ * character outside `[A-Za-z0-9_-]` turned into `_`, and splits on `__`: `agentes__x`, `agentes_` or `agentes..` would
+ * read as our bridge, which the launch allows with no prompt (`--allowedTools mcp__agentes`).
+ */
+export function localMcpNameOk(name: string): boolean {
+  if (!LOCAL_MCP_NAME.test(name)) return false;
+  const tool = name.replace(/[^A-Za-z0-9_-]/g, "_");
+  return tool !== "agentes" && !tool.includes("__") && !tool.endsWith("_");
+}
+
+/** One of the owner's user-scope MCP servers as the runner reports it: its name, kind and the variables it waits for. */
+export interface LocalMcpServerInfo {
+  name: string;
+  type: "stdio" | "http" | "sse";
+  /** `env` (stdio) or `headers` values that are empty or only `${VAR}`: what a Vault key could fill. */
+  needs?: string[];
+}
+
+/** `brain.turn.localMcp`: the servers this turn loads, by name, each with its sealed Vault keys. */
+export interface LocalMcpTurn {
+  servers: { name: string; keys?: { name: string; box: WireSecretBox }[] }[];
+  /** The one-use key (`vault.key`) every box is sealed to (`vaultAad` with use `mcp`); absent when no server has keys. */
+  keyId?: string;
+}
+
+/** `executors.claude.mcpServers` as a runner reported it, checked; anything else is dropped. */
+export function parseLocalMcpServers(v: unknown): LocalMcpServerInfo[] {
+  if (!Array.isArray(v)) return [];
+  const out: LocalMcpServerInfo[] = [];
+  for (const s of v) {
+    if (!isObject(s) || !isString(s.name) || !localMcpNameOk(s.name)) continue;
+    if (s.type !== "stdio" && s.type !== "http" && s.type !== "sse") continue;
+    if (out.some((x) => x.name === s.name)) continue;
+    const needs = Array.isArray(s.needs)
+      ? [...new Set(s.needs.filter((n): n is string => isString(n) && LOCAL_MCP_VAR.test(n)))].slice(
+          0,
+          LOCAL_MCP_LIMITS.needs,
+        )
+      : [];
+    out.push({ name: s.name, type: s.type, ...(needs.length ? { needs } : {}) });
+    if (out.length >= LOCAL_MCP_LIMITS.servers) break;
+  }
+  return out;
+}
 /**
  * Hosts a borrowing computer's agents reach their own way, never through a lent connection: the AI CLIs' and model
  * providers' services. A lent hop adds latency and gains nothing there, and a key or a sign-in never depends on
@@ -1430,6 +1509,11 @@ export const ACCOUNT_KINDS: readonly AccountKind[] = [
   "devin",
 ];
 export const isAccountKind = (v: unknown): v is AccountKind => ACCOUNT_KINDS.some((k) => k === v);
+/**
+ * The kinds whose plan usage a computer looks up (`list.fresh`). Cursor, OpenCode, Grok Build and Devin have none their
+ * CLIs report; Gemini's (Antigravity's `/usage`) is never read, following Google's guidance for third-party apps.
+ */
+export const USAGE_PROBE_KINDS: readonly AccountKind[] = ["claude_code", "codex"];
 /** Account and sign-in ids: UUIDs (the server makes them; the desktop app's runner too). */
 export const isAccountId = (v: unknown): v is string =>
   typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
@@ -2499,6 +2583,8 @@ export interface RunnerExecutorInfo {
    * Protocol 89, `devin`: the model families `devin models list` lists to the accounts signed in here.
    */
   models?: CursorModelInfo[];
+  /** `LOCAL_MCP_PROTOCOL`, `claude`: the owner's user-scope MCP servers (`~/.claude.json`), names only. */
+  mcpServers?: LocalMcpServerInfo[];
 }
 
 /** A model Cursor's CLI (`agent models`) or OpenCode's (`opencode models`) lists. */
@@ -2833,6 +2919,8 @@ export interface BrainTurnRequest {
   keepAlive?: boolean;
   /** Also load the machine owner's own MCP servers (default false: `--strict-mcp-config`; never in a `plan` turn). */
   personalMcp?: boolean;
+  /** `LOCAL_MCP_PROTOCOL`: these of the owner's MCP servers only, in the turn's own config (`work` turns only). */
+  localMcp?: LocalMcpTurn;
   /**
    * A code session's turn (ADR 0215), Claude Code: its own subagents and skills too, and the worktree's `.claude`
    * agents, skills and commands as a plugin, without their hooks, MCP servers or allowed tools. An older runner
@@ -3088,6 +3176,7 @@ export type BrainWarmRequest = Pick<
   | "cwd"
   | "model"
   | "personalMcp"
+  | "localMcp"
   | "permissions"
   | "account"
   | "effort"
@@ -3653,6 +3742,8 @@ export type MachineRequest = (
   | { op: "egress.dial"; streamId: string; host: string; port: number }
   /** `EGRESS_PROXY_PROTOCOL`: this computer now borrows a person's internet (`on`) or no longer does. */
   | { op: "egress.proxy"; on: boolean }
+  /** `CUSTOM_PROXY_PROTOCOL`: the proxy its agents use now (`url`, user and password included), or none. */
+  | { op: "proxy.set"; url: string | null }
   | { op: "egress.only"; on: boolean }
 ) & {
   agent?: AgentScope;
@@ -3744,6 +3835,7 @@ export const MACHINE_OPS: readonly MachineOp[] = [
   "report.collect",
   "egress.dial",
   "egress.proxy",
+  "proxy.set",
   "egress.only",
 ];
 
@@ -3929,6 +4021,7 @@ export interface MachineReplies {
   "report.collect": RunnerReportParts;
   "egress.dial": { connected: true };
   "egress.proxy": { on: boolean };
+  "proxy.set": { on: boolean };
   "egress.only": { on: boolean };
 }
 
@@ -4033,6 +4126,8 @@ export type ServerFrame =
       egressRelay?: boolean;
       /** `EGRESS_PROXY_PROTOCOL`: this computer borrows a person's internet through its loopback proxy (ADR 0237). */
       egressProxy?: boolean;
+      /** `CUSTOM_PROXY_PROTOCOL`: the proxy its agents use (ADR 0262), user and password included. */
+      proxy?: string;
       /** `EGRESS_ONLY_PROTOCOL`, a borrowing computer: its workspace uses only the lending computer's internet. */
       egressOnly?: boolean;
       /**
@@ -4147,8 +4242,11 @@ export type RunnerFrame =
   | { type: "executors.changed"; executors: NonNullable<RunnerInfo["executors"]> }
   /** What `hello.toolchains` said changed (an Apple team found, Xcode updated), whole. An older server drops it. */
   | { type: "toolchains.changed"; toolchains: RunnerToolchains }
-  /** `OS_PERMISSIONS_PROTOCOL`: the permissions it waits on changed (one asked, one allowed), whole. */
-  | { type: "permissions.changed"; permissions: PermissionNeed[] }
+  /**
+   * `OS_PERMISSIONS_PROTOCOL`: the permissions it waits on changed (one asked, one allowed), whole. `allowed`: the
+   * ones that just ended because the person allowed them, so the agents that waited go on. An older runner omits it.
+   */
+  | { type: "permissions.changed"; permissions: PermissionNeed[]; allowed?: OsPermission[] }
   /** `CLI_COPIES_PROTOCOL`: a fetch of `cli` moved on (throttled), ended or failed. An older server drops it. */
   | { type: "cli.fetch"; cli: FetchName; fetch: CliFetchState }
   /** `PHONES_PROTOCOL`: the phones it reaches changed (one came or went, a state or a holder changed), whole. */
@@ -4421,6 +4519,8 @@ export function parseExecutors(v: Record<string, unknown>): NonNullable<RunnerIn
     };
     const models = name === "claude" || name === "codex" ? [] : parseCursorModels(e.models);
     if (models.length) out[name] = { ...out[name], models } as RunnerExecutorInfo;
+    const mcpServers = name === "claude" ? parseLocalMcpServers(e.mcpServers) : [];
+    if (mcpServers.length) out[name] = { ...out[name], mcpServers } as RunnerExecutorInfo;
   }
   if (isObject(v.broken)) {
     const broken: Partial<Record<CliName, string>> = {};
@@ -4896,7 +4996,11 @@ export function parseRunnerFrame(raw: string): RunnerFrame | null {
       return isObject(f.toolchains) ? { type: "toolchains.changed", toolchains: parseToolchains(f.toolchains) } : null;
     case "permissions.changed":
       return Array.isArray(f.permissions)
-        ? { type: "permissions.changed", permissions: parsePermissionNeeds(f.permissions) }
+        ? {
+            type: "permissions.changed",
+            permissions: parsePermissionNeeds(f.permissions),
+            ...(Array.isArray(f.allowed) ? { allowed: [...new Set(f.allowed.filter(isOsPermission))] } : {}),
+          }
         : null;
     case "cli.fetch": {
       const cli = FETCH_NAMES.find((n) => n === f.cli);

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { type LayoutChangeEvent, StyleSheet, View } from "react-native";
 import { KeyboardStickyView, type useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { type SharedValue } from "react-native-reanimated";
+import { markChatOpening, PERF_BENCH } from "@/lib/perf-bench";
 import { Button, padPastFold, Text, useFoldRoom } from "@/ui";
 import { ComposerFloat, type ComposerFloatSlot } from "@/ui/Composer";
 import { useColors } from "../../shared/hooks";
@@ -103,13 +104,13 @@ export function ChatDock({
   longFromField,
   mentionCard,
   onType,
+  onFocusField,
   orgId,
   dmAgentId,
   quote,
   voiceOn,
   afterVoice,
   voiceFromField,
-  voiceTakeBack,
   voiceAsk,
   onRecording,
   admin,
@@ -155,11 +156,11 @@ export function ChatDock({
     | "longFromField"
     | "mentionCard"
     | "onType"
+    | "onFocusField"
     | "quote"
     | "voiceOn"
     | "afterVoice"
     | "voiceFromField"
-    | "voiceTakeBack"
     | "voiceAsk"
     | "onRecording"
   > & {
@@ -185,6 +186,8 @@ export function ChatDock({
     placeholder: string;
     prefill: ReturnType<typeof useComposerRequest> | null;
   }) {
+  // Measuring builds only: where the dock's part of the screen's first render starts (`perf-bench`).
+  if (PERF_BENCH) markChatOpening("dock");
   const { t } = useTranslation();
   const c = useColors();
   const room = useFoldRoom();
@@ -312,6 +315,7 @@ export function ChatDock({
               {...(canAttach ? { onLongAsFile: longFromField } : {})}
               mention={mentionCard}
               onType={onType}
+              onFocusField={onFocusField}
               orgId={orgId}
               channelId={channelId}
               threadId={threadId}
@@ -321,7 +325,6 @@ export function ChatDock({
               voiceOn={voiceOn}
               onVoiceSent={afterVoice}
               prepareVoice={voiceFromField}
-              voiceTakeBack={voiceTakeBack}
               voiceAsk={voiceAsk}
               onRecording={onRecording}
             />
