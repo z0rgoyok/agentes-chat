@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { WEB_PRODUCT_NAME } from "../src/lib/product-name";
 
 // The web app manifest (ADR 0249): the name and icons a browser gives the site when it is installed or put on a
 // home screen. Vite copies public/ to the build's root, so "/x.png" in the manifest is public/x.png. The icons are
-// drawn by the app icons' generator (ADR 0179), never by hand.
+// exported from the Tich Rooms native icon by scripts/tich-rooms-pwa-icons.sh.
 const PUBLIC = join(import.meta.dir, "../public");
 const INDEX = readFileSync(join(import.meta.dir, "../index.html"), "utf8");
 
@@ -49,8 +50,8 @@ describe("web app manifest", () => {
   });
 
   test("names the app and opens it standalone at the root", () => {
-    expect(manifest.name).toBe("agentes.chat");
-    expect(manifest.short_name).toBe("agentes.chat");
+    expect(manifest.name).toBe(WEB_PRODUCT_NAME);
+    expect(manifest.short_name).toBe(WEB_PRODUCT_NAME);
     expect(manifest.description.length).toBeGreaterThan(0);
     expect(manifest.id).toBe("/");
     expect(manifest.start_url).toBe("/");
@@ -76,6 +77,7 @@ describe("web app manifest", () => {
       // Same origin: a protocol-relative `//host/x.png` would load from another site.
       const url = new URL(src, "https://example.test/");
       expect(url.origin).toBe("https://example.test");
+      expect(url.pathname).toStartWith("/tich-rooms/");
       expect(icon.type).toBe("image/png");
       const path = join(PUBLIC, url.pathname);
       expect(existsSync(path)).toBe(true);
@@ -83,8 +85,15 @@ describe("web app manifest", () => {
       const file = png(path);
       expect(file.width).toBe(width as number);
       expect(file.height).toBe(height as number);
+      expect(readFileSync(path).equals(readFileSync(join(PUBLIC, basename(url.pathname))))).toBe(false);
     },
   );
+
+  test("iOS uses an opaque 180px Tich Rooms home-screen icon", () => {
+    const icon = png(join(PUBLIC, "tich-rooms/apple-touch-icon.png"));
+    expect([icon.width, icon.height, icon.colorType]).toEqual([180, 180, 2]);
+    expect(icon.chunks).not.toContain("tRNS");
+  });
 
   test("maskable icons are opaque, so the platform's mask never shows through", () => {
     const maskable = manifest.icons.filter((icon) => icon.purpose?.split(" ").includes("maskable"));
