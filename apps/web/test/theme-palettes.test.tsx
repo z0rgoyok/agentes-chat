@@ -54,6 +54,23 @@ describe("device color palettes", () => {
     expect(firstPaint("dark", "constructor", false)).toEqual({ mode: "dark", palette: undefined, background: "" });
   });
 
+  test("a palette renamed after release keeps the choice people already saved", () => {
+    expect(firstPaint("dark", "synara", true)).toEqual({
+      mode: "dark",
+      palette: "ember",
+      background: "#111111",
+    });
+    localStorage.setItem(THEME_PALETTE_STORAGE_KEY, "synara");
+    const view = render(
+      <ThemeProvider>
+        <span>ready</span>
+      </ThemeProvider>,
+    );
+    expect(document.documentElement.dataset.palette).toBe("ember");
+    expect(localStorage.getItem(THEME_PALETTE_STORAGE_KEY)).toBe("ember");
+    view.unmount();
+  });
+
   test("changing modes keeps the palette preference and reload restores it", () => {
     const root = document.documentElement;
     function Controls() {

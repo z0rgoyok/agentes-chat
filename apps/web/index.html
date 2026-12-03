@@ -44,7 +44,9 @@
         const mode = saved === "light" || saved === "dark"
           ? saved
           : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-        const palette = read(/* THEME_PALETTE_KEY */ "agentes.themePalette");
+        const savedPalette = read(/* THEME_PALETTE_KEY */ "agentes.themePalette");
+        const renamed = /* THEME_PALETTE_RENAMED */ {};
+        const palette = Object.hasOwn(renamed, savedPalette) ? renamed[savedPalette] : savedPalette;
         const colors = /* THEME_PALETTE_COLORS */ {};
         root.dataset.theme = mode;
         const side = Object.hasOwn(colors, palette) && colors[palette][mode];
