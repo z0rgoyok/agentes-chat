@@ -23,7 +23,7 @@ import {
 } from "@agenteschat/client/lib/wallpaper";
 import { isPersonal, modeKey } from "@agenteschat/client/lib/workspace-mode";
 import type { AgentColorName } from "@agenteschat/ui/agent/engine";
-import { WALLPAPER_LIFT, wallpaperStrength } from "@agenteschat/ui/sky/wallpaper";
+import { wallpaperStrength } from "@agenteschat/ui/sky/wallpaper";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, View } from "react-native";
@@ -160,9 +160,7 @@ function PreviewRow({ line, first, dm, color }: { line: Line; first: boolean; dm
       ) : null}
       <View style={styles.body}>
         {bubbled ? (
-          <View
-            style={[lookRows.bubble, { backgroundColor: lifted ? WALLPAPER_LIFT[scheme] : c.bubble }, bubbleShadow]}
-          >
+          <View style={[lookRows.bubble, { backgroundColor: lifted ? c.raised : c.bubble }, bubbleShadow]}>
             {dm ? null : nameText}
             <View style={styles.bubbleLine}>
               {words}

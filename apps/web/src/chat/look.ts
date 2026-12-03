@@ -7,11 +7,10 @@ import {
   wallpaperHueOf,
 } from "@agenteschat/client/lib/wallpaper";
 import { isPersonal } from "@agenteschat/client/lib/workspace-mode";
-import { type AgentColor, agentGradient, MessageLookContext, useDarkTheme } from "@agenteschat/ui";
+import { type AgentColor, agentGradient, MessageLookContext } from "@agenteschat/ui";
 import { wallpaperStrength } from "@agenteschat/ui/sky/wallpaper";
 import { useContext, useLayoutEffect, useMemo } from "react";
 import { useOrg } from "@/components/org-context";
-import { wallpaperVars } from "@/lib/wallpaper-paint";
 
 /** The deep end of an agent's color: what my bubbles take in a DM. */
 const deepOf = (color: AgentColor) => agentGradient(color)[1];
@@ -35,14 +34,12 @@ export function useConversationLook(dm: boolean, agentColor?: AgentColor) {
 
 /**
  * The background behind this conversation for me (packages/client/src/lib/wallpaper.ts): its own, or the one behind
- * every conversation, "auto" made the color of the agent I talk to (`agentColor`), the workspace's sky elsewhere.
- * With it, how strongly it shows (half in the looks with no bubbles) and the variables what sits over it reads. Null:
- * none, or no `channelId` (a thread in the side panel keeps the plain page).
+ * every conversation. Auto uses the agent's hue in a DM and the active palette elsewhere. Looks without bubbles
+ * show it at half strength. A thread in the side panel has no `channelId` and keeps the plain page.
  */
 export function useConversationWallpaper(dm: boolean, channelId: string | null, agentColor?: AgentColor) {
   const { org } = useOrg();
   const around = useContext(MessageLookContext);
-  const dark = useDarkTheme();
   const inDm = dm || (around !== null && !around.names);
   const { style } = chatLookOf(org.chatPrefs, inDm, isPersonal(org));
   const chosen = channelId ? wallpaperFor(org.chatPrefs, channelId) : NO_WALLPAPER;
@@ -53,10 +50,9 @@ export function useConversationWallpaper(dm: boolean, channelId: string | null, 
         ? {
             wallpaper: resolveWallpaper(chosen, hue),
             strength: wallpaperStrength(style === "bubbles"),
-            vars: wallpaperVars(dark),
           }
         : null,
-    [chosen, hue, style, dark],
+    [chosen, hue, style],
   );
 }
 

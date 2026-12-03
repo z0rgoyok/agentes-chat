@@ -49,7 +49,7 @@ describe("wallpaperFor", () => {
 
   test("auto takes the conversation's color, the workspace's sky without one", () => {
     expect(resolveWallpaper({ kind: "sky", color: "auto" }, "rose")).toEqual({ kind: "sky", color: "rose" });
-    expect(resolveWallpaper({ kind: "drawings", color: "auto" }, null)).toEqual({ kind: "drawings", color: "sky" });
+    expect(resolveWallpaper({ kind: "drawings", color: "auto" }, null)).toEqual({ kind: "drawings", color: "auto" });
     expect(resolveWallpaper({ kind: "color", color: "sand" }, "rose")).toEqual({ kind: "color", color: "sand" });
   });
 });

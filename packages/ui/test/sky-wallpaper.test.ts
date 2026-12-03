@@ -5,7 +5,6 @@ import {
   crowdTones,
   DRAWING_ICONS,
   drawingsColors,
-  WALLPAPER_PAGE,
   wallpaperFill,
   wallpaperGrid,
   wallpaperSkyField,
@@ -13,6 +12,12 @@ import {
   wallpaperSkyTones,
   wallpaperStrength,
 } from "../src/sky/wallpaper";
+
+const palette = (dark: boolean) => ({
+  bg: dark ? "#282a36" : "#fcf8f2",
+  agent: "#1267bb",
+  agent2: "#5397dd",
+});
 
 describe("the sky behind a conversation", () => {
   test("strong behind the bar, almost the page behind the words, a horizon behind the composer", () => {
@@ -25,8 +30,8 @@ describe("the sky behind a conversation", () => {
 
   test("its tones start at the page and its pixels stay inside them", () => {
     for (const dark of [false, true]) {
-      const tones = wallpaperSkyTones("green", dark);
-      expect(tones[0]).toBe(WALLPAPER_PAGE[dark ? "dark" : "light"]);
+      const tones = wallpaperSkyTones("green", dark, palette(dark));
+      expect(tones[0]).toBe(palette(dark).bg);
       for (let y = 0; y < 60; y += 3)
         for (let x = 0; x < 40; x += 3) {
           const i = wallpaperSkyIndex(x, y, 40, 60, dark, tones.length);
@@ -50,7 +55,7 @@ describe("drawings and agents", () => {
   test("tone on tone: the drawings barely stand off their page", () => {
     for (const dark of [false, true])
       for (const color of ["paper", "sky", "rose"] as const) {
-        const { bg, ink } = drawingsColors(color, dark);
+        const { bg, ink } = drawingsColors(color, dark, palette(dark));
         expect(contrastRatio(bg, ink)).toBeLessThan(1.6);
       }
   });
@@ -59,15 +64,15 @@ describe("drawings and agents", () => {
     const agents = crowdAgents(390, 844, 64, 26);
     expect(new Set(agents.map((a) => a.color)).size).toBeGreaterThan(4);
     for (const dark of [false, true]) {
-      const { body } = crowdTones("violet", dark);
-      expect(contrastRatio(body, WALLPAPER_PAGE[dark ? "dark" : "light"])).toBeLessThan(1.3);
+      const { body } = crowdTones("violet", dark, palette(dark));
+      expect(contrastRatio(body, palette(dark).bg)).toBeLessThan(1.3);
     }
   });
 });
 
 test("a flat color and the strength over a look with no bubbles", () => {
-  expect(wallpaperFill("sand", false)).toBe("#f4ecde");
-  expect(wallpaperFill("teal", true)).not.toBe(WALLPAPER_PAGE.dark);
+  expect(wallpaperFill("sand", false, palette(false))).toBe("#f4ecde");
+  expect(wallpaperFill("teal", true, palette(true))).not.toBe(palette(true).bg);
   expect(wallpaperStrength(true)).toBe(1);
   expect(wallpaperStrength(false)).toBe(0.5);
 });

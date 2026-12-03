@@ -111,10 +111,10 @@ export const wallpaperFor = (prefs: WallpaperPrefs | undefined, channelId: strin
 
 /**
  * A background with "auto" made this conversation's color: `own`, the agent's in a DM with an agent, else the
- * workspace's sky.
+ * palette accent, left as auto until paint.
  */
 export function resolveWallpaper(w: Wallpaper, own: WallpaperHue | null | undefined): Wallpaper {
-  if ((w.kind === "sky" || w.kind === "drawings") && w.color === "auto") return { ...w, color: own ?? "sky" };
+  if ((w.kind === "sky" || w.kind === "drawings") && w.color === "auto" && own) return { ...w, color: own };
   return w;
 }
 

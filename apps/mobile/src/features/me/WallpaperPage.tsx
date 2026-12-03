@@ -14,7 +14,6 @@ import {
 } from "@agenteschat/client/lib/wallpaper";
 import { isPersonal } from "@agenteschat/client/lib/workspace-mode";
 import type { AgentColorName } from "@agenteschat/ui/agent/engine";
-import { WALLPAPER_LIFT, WALLPAPER_PAGE } from "@agenteschat/ui/sky/wallpaper";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
@@ -35,7 +34,7 @@ import {
 import { router } from "@/ui/navigation";
 import { ChatWallpaper, useWallpaperName, WallpaperThumb } from "../chat/ChatWallpaper";
 import { bubbleFill } from "../chat/logic";
-import { type WallpaperTarget, wallpaperHrefs, wallpaperKey } from "../chat/wallpaper-logic";
+import { AUTO_BANDS, type WallpaperTarget, wallpaperHrefs, wallpaperKey } from "../chat/wallpaper-logic";
 import { pickWallpaperPhoto, setPickedWallpaperPhoto } from "../chat/wallpaper-photo";
 import { useDirectory } from "../shared/hooks";
 import { agentLook } from "../shared/logic";
@@ -58,6 +57,7 @@ const FAMILIES = [
  */
 function Tile({
   shows,
+  bands,
   on,
   label,
   mine,
@@ -66,6 +66,7 @@ function Tile({
 }: {
   /** The background as the tile paints it ("auto" left as bands of colors where no one conversation gives it one). */
   shows: Wallpaper;
+  bands?: readonly WallpaperHue[] | undefined;
   on: boolean;
   label: string;
   /** My bubble's color here. */
@@ -73,7 +74,7 @@ function Tile({
   width: number;
   onPress: () => void;
 }) {
-  const { colors, scheme } = useTheme();
+  const { colors } = useTheme();
   const height = Math.round(width / TILE_ASPECT);
   return (
     // The press scales; the pick's own selection tick is its haptic.
@@ -85,9 +86,9 @@ function Tile({
       accessibilityLabel={label}
       style={{ width, height }}
     >
-      <View style={[styles.tile, { width, height, backgroundColor: WALLPAPER_PAGE[scheme] }]}>
-        <ChatWallpaper wallpaper={shows} width={width} height={height} tile />
-        <View style={[styles.mini, styles.miniTheirs, { backgroundColor: WALLPAPER_LIFT[scheme] }]} />
+      <View style={[styles.tile, { width, height, backgroundColor: colors.bg }]}>
+        <ChatWallpaper bands={bands} wallpaper={shows} width={width} height={height} tile />
+        <View style={[styles.mini, styles.miniTheirs, { backgroundColor: colors.raised }]} />
         <View style={[styles.mini, styles.miniMine, { backgroundColor: mine }]} />
         <View pointerEvents="none" style={[styles.edge, { borderColor: colors.line2 }]} />
       </View>
@@ -216,6 +217,7 @@ export function WallpaperPage({ target }: { target: WallpaperTarget }) {
               {family.tiles.map((w) => (
                 <Tile
                   key={wallpaperKey(w)}
+                  bands={autoBands ? AUTO_BANDS : undefined}
                   shows={autoBands ? w : resolveWallpaper(w, ownHue)}
                   on={sameWallpaper(chosen, w)}
                   label={nameOf(w, scope)}

@@ -54,7 +54,7 @@ export interface RowLook {
   /** The words per the person's Tamanho do texto (`CHAT_TEXT`); null outside a conversation: the page's own body. */
   text: { fontSize: number; lineHeight: number } | null;
   /**
-   * A background behind the rows (`ChatWallpaper`): someone else's bubble is lifted off it (`WALLPAPER_LIFT`) and
+   * A background behind the rows (`ChatWallpaper`): someone else's bubble is lifted off it (the raised surface) and
    * every bubble takes the cards' light edge (`liftedEdge`), so none fades into it. Rows with no bubble stay as they
    * are (the background is at half behind them).
    */

@@ -4,7 +4,7 @@ import { dayLabel, formatPercent } from "@agenteschat/client/lib/format";
 import { DEFAULT_PHOTO_DIM, MAX_PHOTO_DIM, type Wallpaper } from "@agenteschat/client/lib/wallpaper";
 import { isPersonal } from "@agenteschat/client/lib/workspace-mode";
 import type { AgentColorName } from "@agenteschat/ui/agent/engine";
-import { WALLPAPER_PAGE, wallpaperStrength } from "@agenteschat/ui/sky/wallpaper";
+import { wallpaperStrength } from "@agenteschat/ui/sky/wallpaper";
 import { Canvas, Fill, Image } from "@shopify/react-native-skia";
 import { useIsFocused } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
@@ -199,7 +199,7 @@ function PhotoPreview({ photo }: { photo: PickedPhoto }) {
     const { width, height } = e.nativeEvent.layout;
     if (width !== box.width || height !== box.height) setBox({ width, height });
   };
-  const page = WALLPAPER_PAGE[scheme];
+  const page = colors.bg;
   const unit = (v: number) => Math.round(clamp(v, 0, 1) * 1000) / 1000;
 
   const choose = async () => {

@@ -10,9 +10,14 @@ import { bayerAt, mix } from "./math";
 type Hue = "sky" | "indigo" | "violet" | "rose" | "amber" | "green" | "teal" | "graphite";
 type Neutral = "paper" | "mist" | "sand";
 
-/** The conversation's page under a background, as the apps paint it (white, and the dark theme's page). */
-export const WALLPAPER_PAGE = { light: "#ffffff", dark: "#0f0f0e" } as const;
-const pageOf = (dark: boolean) => (dark ? WALLPAPER_PAGE.dark : WALLPAPER_PAGE.light);
+export interface WallpaperPalette {
+  bg: string;
+  agent: string;
+  agent2: string;
+}
+
+const gradient = (color: Hue | "auto", palette: WallpaperPalette) =>
+  color === "auto" ? ([palette.agent2, palette.agent] as const) : gradientOf(color);
 
 /** The quiet colors of Drawings and Cor, light and dark. */
 export const WALLPAPER_NEUTRAL_TONES: Record<Neutral, { light: string; dark: string }> = {
@@ -22,11 +27,6 @@ export const WALLPAPER_NEUTRAL_TONES: Record<Neutral, { light: string; dark: str
 };
 const isNeutral = (c: string): c is Neutral => c in WALLPAPER_NEUTRAL_TONES;
 
-/**
- * Over a background, someone else's bubble is lifted: white in light, a step over the page in dark, with the cards'
- * light shadow (mine keeps its color, and the shadow).
- */
-export const WALLPAPER_LIFT = { light: "#ffffff", dark: "#232322" } as const;
 /** The styles with no bubbles (the words straight on the background) take it at this strength. */
 export const WALLPAPER_NO_BUBBLES_STRENGTH = 0.5;
 export const wallpaperStrength = (bubbles: boolean) => (bubbles ? 1 : WALLPAPER_NO_BUBBLES_STRENGTH);
@@ -37,9 +37,9 @@ export const wallpaperStrength = (bubbles: boolean) => (bubbles ? 1 : WALLPAPER_
 export const WALLPAPER_SKY_PIXEL = 3;
 
 /** The sky's tones for a color, the page first, toward the color (light) or toward its deep end, a night (dark). */
-export function wallpaperSkyTones(color: Hue, dark: boolean): string[] {
-  const [top, deep] = gradientOf(color);
-  const p = pageOf(dark);
+export function wallpaperSkyTones(color: Hue | "auto", dark: boolean, palette: WallpaperPalette): string[] {
+  const [top, deep] = gradient(color, palette);
+  const p = palette.bg;
   return dark
     ? [p, mix(p, deep, 0.09), mix(p, deep, 0.19), mix(p, deep, 0.31), mix(p, top, 0.26), mix(p, top, 0.55)]
     : [p, mix(p, top, 0.12), mix(p, top, 0.26), mix(p, top, 0.42), mix(p, top, 0.62), top];
@@ -117,13 +117,17 @@ export const DRAWINGS = { cell: 50, size: 21, stroke: 1.35 } as const;
 export const DRAWINGS_TILE = { cell: 22, size: 11, stroke: 1 } as const;
 
 /** The drawings's page and its drawings' ink, tone on tone. */
-export function drawingsColors(color: Neutral | Hue, dark: boolean): { bg: string; ink: string } {
+export function drawingsColors(
+  color: Neutral | Hue | "auto",
+  dark: boolean,
+  palette: WallpaperPalette,
+): { bg: string; ink: string } {
   if (isNeutral(color)) {
     const bg = WALLPAPER_NEUTRAL_TONES[color][dark ? "dark" : "light"];
     return { bg, ink: mix(bg, dark ? "#ffffff" : "#000000", 0.1) };
   }
-  const [top, deep] = gradientOf(color);
-  const bg = dark ? mix(pageOf(true), deep, 0.2) : mix(pageOf(false), top, 0.14);
+  const [top, deep] = gradient(color, palette);
+  const bg = dark ? mix(palette.bg, deep, 0.2) : mix(palette.bg, top, 0.14);
   return { bg, ink: dark ? mix(bg, top, 0.2) : mix(bg, deep, 0.2) };
 }
 
@@ -156,9 +160,9 @@ export const CROWD = { cell: 64, size: 26 } as const;
 export const CROWD_TILE = { cell: 26, size: 12 } as const;
 
 /** One agent of the crowd: its body's tone (a faint tint of its color) and its eyes'. */
-export function crowdTones(color: Hue, dark: boolean): { body: string; eye: string } {
-  const [top, deep] = gradientOf(color);
-  const p = pageOf(dark);
+export function crowdTones(color: Hue, dark: boolean, palette: WallpaperPalette): { body: string; eye: string } {
+  const [top, deep] = gradient(color, palette);
+  const p = palette.bg;
   return dark ? { body: mix(p, deep, 0.13), eye: mix(p, "#ffffff", 0.07) } : { body: mix(p, top, 0.075), eye: p };
 }
 
@@ -182,16 +186,16 @@ export const crowdShape = (x: number, y: number, s: number, eyes: string) => ({
 /* ---------- Color ---------- */
 
 /** One flat color: a neutral as it is, an agent's color as a light tint (light) or a deep one (dark). */
-export function wallpaperFill(color: Neutral | Hue, dark: boolean): string {
+export function wallpaperFill(color: Neutral | Hue, dark: boolean, palette: WallpaperPalette): string {
   if (isNeutral(color)) return WALLPAPER_NEUTRAL_TONES[color][dark ? "dark" : "light"];
-  const [top, deep] = gradientOf(color);
-  return dark ? mix(pageOf(true), deep, 0.26) : mix(pageOf(false), top, 0.2);
+  const [top, deep] = gradient(color, palette);
+  return dark ? mix(palette.bg, deep, 0.26) : mix(palette.bg, top, 0.2);
 }
 
 /** A tile's look before its picture paints, and what a background "is" at a glance (the sky's middle tone). */
-export function wallpaperSwatch(w: { kind: string; color?: string }, dark: boolean): string {
-  if (w.kind === "sky") return wallpaperSkyTones((w.color as Hue) ?? "sky", dark)[1] as string;
-  if (w.kind === "drawings") return drawingsColors((w.color as Neutral | Hue) ?? "paper", dark).bg;
-  if (w.kind === "color") return wallpaperFill((w.color as Neutral | Hue) ?? "paper", dark);
-  return pageOf(dark);
+export function wallpaperSwatch(w: { kind: string; color?: string }, dark: boolean, palette: WallpaperPalette): string {
+  if (w.kind === "sky") return wallpaperSkyTones((w.color as Hue) ?? "auto", dark, palette)[1] as string;
+  if (w.kind === "drawings") return drawingsColors((w.color as Neutral | Hue) ?? "paper", dark, palette).bg;
+  if (w.kind === "color") return wallpaperFill((w.color as Neutral | Hue) ?? "paper", dark, palette);
+  return palette.bg;
 }

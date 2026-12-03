@@ -66,7 +66,6 @@ import { voiceOf } from "@agenteschat/client/lib/voice";
 import type { ReplyStop } from "@agenteschat/client/lib/work";
 import { useShowsWork } from "@agenteschat/client/lib/work-context";
 import { type AgentColorName, mixHex } from "@agenteschat/ui/agent/engine";
-import { WALLPAPER_LIFT } from "@agenteschat/ui/sky/wallpaper";
 import { useQueryClient } from "@tanstack/react-query";
 import { memo, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type GestureResponderEvent, Keyboard, Pressable, StyleSheet, View } from "react-native";
@@ -552,7 +551,7 @@ function RowBody({
   const { scheme } = useTheme();
   // Over a background: someone else's bubble lifted off it, every bubble with the cards' light edge (`liftedEdge`).
   const lifted = look.wallpaper === true;
-  const lift = WALLPAPER_LIFT[scheme === "dark" ? "dark" : "light"];
+  const lift = c.raised;
   const bubbleEdge = lifted ? liftedEdge(scheme) : null;
   const roles = useRowRoles();
   const member = m.author.type === "person" && m.author.id ? dir.memberById.get(m.author.id) : undefined;

@@ -2857,7 +2857,6 @@ function ChannelView({
                     ref={column}
                     className="channel__col"
                     data-wallpaper={wallpaper?.wallpaper.kind}
-                    style={wallpaper?.vars}
                     {...fileDrop.props}
                   >
                     {fileDrop.over && (
