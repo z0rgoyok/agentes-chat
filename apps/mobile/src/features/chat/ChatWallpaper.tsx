@@ -11,8 +11,8 @@ import {
   DRAWINGS,
   DRAWINGS_TILE,
   drawingsColors,
-  WALLPAPER_PAGE,
   WALLPAPER_SKY_PIXEL,
+  type WallpaperPalette,
   wallpaperFill,
   wallpaperGrid,
 } from "@agenteschat/ui/sky/wallpaper";
@@ -46,7 +46,7 @@ import { useTranslation } from "react-i18next";
 import { type LayoutChangeEvent, type StyleProp, StyleSheet, View, type ViewStyle } from "react-native";
 import { type SharedValue, useDerivedValue } from "react-native-reanimated";
 import { useTheme } from "@/ui";
-import { AUTO_BANDS, photoCover, skyPixels, wallpaperKey } from "./wallpaper-logic";
+import { photoCover, skyPixels, wallpaperKey } from "./wallpaper-logic";
 import { useWallpaperPhoto } from "./wallpaper-photo";
 
 /**
@@ -69,30 +69,46 @@ function remember<T>(cache: Map<string, T>, key: string, value: T, max: number) 
 }
 
 const rect = (x: number, y: number, w: number, h: number) => Skia.XYWHRect(x, y, w, h);
-const pageOf = (dark: boolean) => (dark ? WALLPAPER_PAGE.dark : WALLPAPER_PAGE.light);
+const AUTO_COLOR = ["auto"] as const;
+type PaintHue = WallpaperHue | "auto";
 
 /* ---------- the sky: one pixel per sky pixel ---------- */
 
 const skies = new Map<string, SkImage | null>();
 
-function skyImage(hues: readonly WallpaperHue[], w: number, h: number, dark: boolean, details: boolean) {
-  const key = `${hues.map(drawnKey).join(";")}|${w}x${h}|${dark ? 1 : 0}|${details ? 1 : 0}`;
+function skyImage(
+  hues: readonly PaintHue[],
+  w: number,
+  h: number,
+  dark: boolean,
+  details: boolean,
+  palette: WallpaperPalette,
+) {
+  const key = `${hues.map(drawnKey).join(";")}|${palette.bg}|${palette.agent}|${palette.agent2}|${w}x${h}|${dark ? 1 : 0}|${details ? 1 : 0}`;
   const hit = skies.get(key);
   if (hit !== undefined) return hit;
   const image = Skia.Image.MakeImage(
     { width: w, height: h, alphaType: AlphaType.Opaque, colorType: ColorType.RGBA_8888 },
-    Skia.Data.fromBytes(skyPixels(hues, w, h, dark, details)),
+    Skia.Data.fromBytes(skyPixels(hues, w, h, dark, details, palette)),
     w * 4,
   );
   remember(skies, key, image, 40);
   return image;
 }
 
-function paintSky(canvas: SkCanvas, hues: readonly WallpaperHue[], W: number, H: number, dark: boolean, tile: boolean) {
+function paintSky(
+  canvas: SkCanvas,
+  hues: readonly PaintHue[],
+  W: number,
+  H: number,
+  dark: boolean,
+  tile: boolean,
+  palette: WallpaperPalette,
+) {
   const px = tile ? 1 : WALLPAPER_SKY_PIXEL;
   const w = Math.max(1, Math.ceil(W / px));
   const h = Math.max(1, Math.ceil(H / px));
-  const image = skyImage(hues, w, h, dark, !tile);
+  const image = skyImage(hues, w, h, dark, !tile, palette);
   if (!image) return;
   // Hard pixel edges, as the web's `image-rendering: pixelated`.
   canvas.drawImageRectOptions(
@@ -113,10 +129,18 @@ const drawingsPathsOf = () => {
   return drawingsPaths;
 };
 
-type DrawingsColor = Exclude<Extract<Wallpaper, { kind: "drawings" }>["color"], "auto">;
+type DrawingsColor = Extract<Wallpaper, { kind: "drawings" }>["color"];
 
-function paintDrawings(canvas: SkCanvas, color: DrawingsColor, W: number, H: number, dark: boolean, tile: boolean) {
-  const { bg, ink } = drawingsColors(color, dark);
+function paintDrawings(
+  canvas: SkCanvas,
+  color: DrawingsColor,
+  W: number,
+  H: number,
+  dark: boolean,
+  tile: boolean,
+  palette: WallpaperPalette,
+) {
+  const { bg, ink } = drawingsColors(color, dark, palette);
   const spec = tile ? DRAWINGS_TILE : DRAWINGS;
   const s = spec.size / 24;
   canvas.drawColor(Skia.Color(bg));
@@ -142,9 +166,9 @@ function paintDrawings(canvas: SkCanvas, color: DrawingsColor, W: number, H: num
 
 /* ---------- the agents ---------- */
 
-function paintCrowd(canvas: SkCanvas, W: number, H: number, dark: boolean, tile: boolean) {
+function paintCrowd(canvas: SkCanvas, W: number, H: number, dark: boolean, tile: boolean, palette: WallpaperPalette) {
   const spec = tile ? CROWD_TILE : CROWD;
-  canvas.drawColor(Skia.Color(pageOf(dark)));
+  canvas.drawColor(Skia.Color(palette.bg));
   const body = Skia.Path.MakeFromSVGString(crowdShape(0, 0, spec.size, "round").body);
   const eyes = new Map<string, ReturnType<typeof crowdShape>["eyes"]>();
   for (const style of CROWD_EYES) eyes.set(style, crowdShape(0, 0, spec.size, style).eyes);
@@ -161,7 +185,7 @@ function paintCrowd(canvas: SkCanvas, W: number, H: number, dark: boolean, tile:
     return p;
   };
   for (const agent of crowdAgents(W, H, spec.cell, spec.size)) {
-    const tones = crowdTones(agent.color, dark);
+    const tones = crowdTones(agent.color, dark, palette);
     canvas.save();
     canvas.translate(agent.x, agent.y);
     if (body) canvas.drawPath(body, fill(tones.body));
@@ -177,22 +201,23 @@ function paintCrowd(canvas: SkCanvas, W: number, H: number, dark: boolean, tile:
 
 interface Painting {
   wallpaper: Wallpaper;
+  palette: WallpaperPalette;
   width: number;
   height: number;
   dark: boolean;
   strength: number;
   tile: boolean;
-  bands: readonly WallpaperHue[];
+  bands: readonly PaintHue[];
   photo: SkImage | null;
 }
 
 function paint(canvas: SkCanvas, p: Painting) {
-  const { wallpaper: w, width: W, height: H, dark, tile } = p;
+  const { wallpaper: w, width: W, height: H, dark, tile, palette } = p;
   switch (w.kind) {
     case "none":
       return;
     case "sky":
-      paintSky(canvas, w.color === "auto" ? p.bands : [w.color], W, H, dark, tile);
+      paintSky(canvas, w.color === "auto" ? p.bands : [w.color], W, H, dark, tile, palette);
       break;
     case "drawings": {
       // "auto" with no one conversation to follow: a band of each color, side by side.
@@ -204,16 +229,16 @@ function paint(canvas: SkCanvas, p: Painting) {
         const x1 = Math.round(((i + 1) * W) / colors.length);
         canvas.save();
         canvas.clipRect(rect(x0, 0, x1 - x0, H), ClipOp.Intersect, false);
-        paintDrawings(canvas, color, W, H, dark, tile);
+        paintDrawings(canvas, color, W, H, dark, tile, palette);
         canvas.restore();
       }
       break;
     }
     case "agents":
-      paintCrowd(canvas, W, H, dark, tile);
+      paintCrowd(canvas, W, H, dark, tile, palette);
       break;
     case "color":
-      canvas.drawColor(Skia.Color(wallpaperFill(w.color, dark)));
+      canvas.drawColor(Skia.Color(wallpaperFill(w.color, dark, palette)));
       break;
     case "photo": {
       const photo = p.photo;
@@ -232,7 +257,7 @@ function paint(canvas: SkCanvas, p: Painting) {
     }
   }
   if (p.strength < 1) {
-    const [r, g, b] = rgbOf(pageOf(dark));
+    const [r, g, b] = rgbOf(palette.bg);
     canvas.drawColor(Skia.Color(`rgba(${r},${g},${b},${1 - p.strength})`));
   }
 }
@@ -247,13 +272,14 @@ function useWallpaperPicture(
   dark: boolean,
   strength: number,
   tile: boolean,
-  bands: readonly WallpaperHue[],
+  bands: readonly PaintHue[],
 ): SkPicture | null {
+  const { colors: palette } = useTheme();
   const photo = useWallpaperPhoto(wallpaper.kind === "photo" ? wallpaper.url : null);
   const W = Math.round(width);
   const H = Math.round(height);
   // The sky as drawn now: the crowd and "auto" draw `sky`, which follows the workspace's accent.
-  const key = `${wallpaperKey(wallpaper)}|${bands.join(",")}|${drawnKey("sky")}|${W}x${H}|${dark ? 1 : 0}|${strength}|${tile ? 1 : 0}`;
+  const key = `${palette.bg}|${palette.agent}|${palette.agent2}|${wallpaperKey(wallpaper)}|${bands.join(",")}|${drawnKey("sky")}|${W}x${H}|${dark ? 1 : 0}|${strength}|${tile ? 1 : 0}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the key holds everything the picture is painted from
   return useMemo(() => {
     if (W <= 0 || H <= 0 || wallpaper.kind === "none") return null;
@@ -261,7 +287,7 @@ function useWallpaperPicture(
     const cached = photo ? undefined : pictures.get(key);
     if (cached) return cached;
     const picture = createPicture(
-      (canvas) => paint(canvas, { wallpaper, width: W, height: H, dark, strength, tile, bands, photo }),
+      (canvas) => paint(canvas, { wallpaper, palette, width: W, height: H, dark, strength, tile, bands, photo }),
       { width: W, height: H },
     );
     if (!photo) remember(pictures, key, picture, 48);
@@ -280,7 +306,7 @@ export interface ChatWallpaperProps {
   /** A picker's tile: the drawings at their small size, one point per sky pixel, no glints or stars. */
   tile?: boolean;
   /** What "auto" paints when no one conversation says its color (the DMs' tile): side by side bands. */
-  bands?: readonly WallpaperHue[];
+  bands?: readonly WallpaperHue[] | undefined;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -290,7 +316,7 @@ function ChatWallpaperView({
   height,
   strength = 1,
   tile = false,
-  bands = AUTO_BANDS,
+  bands,
   style,
 }: ChatWallpaperProps) {
   const { scheme } = useTheme();
@@ -298,7 +324,7 @@ function ChatWallpaperView({
   const sized = width !== undefined && height !== undefined;
   const W = sized ? width : box.width;
   const H = sized ? height : box.height;
-  const picture = useWallpaperPicture(wallpaper, W, H, scheme === "dark", strength, tile, bands);
+  const picture = useWallpaperPicture(wallpaper, W, H, scheme === "dark", strength, tile, bands ?? AUTO_COLOR);
   const onLayout = (e: LayoutChangeEvent) => {
     const next = e.nativeEvent.layout;
     if (next.width !== box.width || next.height !== box.height) setBox({ width: next.width, height: next.height });
@@ -361,7 +387,7 @@ function WallpaperBandView({
   strength?: number;
 }) {
   const { scheme, colors } = useTheme();
-  const picture = useWallpaperPicture(wallpaper, width, height, scheme === "dark", strength, false, AUTO_BANDS);
+  const picture = useWallpaperPicture(wallpaper, width, height, scheme === "dark", strength, false, AUTO_COLOR);
   if (band <= 0) return null;
   const from = Math.min(1, Math.max(0, solid));
   return (
@@ -420,7 +446,7 @@ function WallpaperUnderView({
   lift: number;
 }) {
   const { scheme, colors } = useTheme();
-  const picture = useWallpaperPicture(wallpaper, width, height, scheme === "dark", strength, false, AUTO_BANDS);
+  const picture = useWallpaperPicture(wallpaper, width, height, scheme === "dark", strength, false, AUTO_COLOR);
   const [tall, setTall] = useState(0);
   // Where the box's top is on the screen, frame by frame as the keyboard moves it (the sticky view's own math), so
   // the background under it is drawn from that height and lines up with the one behind.
@@ -474,9 +500,9 @@ export const WallpaperUnder = memo(WallpaperUnderView);
 
 /** A background in small, before a row's value (20 × 30, as the design): the page itself for "No background". */
 export function WallpaperThumb({ wallpaper, bands }: { wallpaper: Wallpaper; bands?: readonly WallpaperHue[] }) {
-  const { colors, scheme } = useTheme();
+  const { colors } = useTheme();
   return (
-    <View style={[styles.thumb, { backgroundColor: pageOf(scheme === "dark") }]}>
+    <View style={[styles.thumb, { backgroundColor: colors.bg }]}>
       <ChatWallpaper
         wallpaper={wallpaper}
         width={THUMB.width}

@@ -31,8 +31,7 @@ import {
   useDarkTheme,
   useUnsavedInDialog,
 } from "@agenteschat/ui";
-import { mix } from "@agenteschat/ui/sky/math";
-import { WALLPAPER_PAGE, wallpaperStrength } from "@agenteschat/ui/sky/wallpaper";
+import { wallpaperStrength } from "@agenteschat/ui/sky/wallpaper";
 import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SAMPLE_AGENT, type SampleLine, SampleMini, SampleRows } from "@/components/ChatSamples";
@@ -40,7 +39,6 @@ import { ChatWallpaper, WallpaperThumb } from "@/components/ChatWallpaper";
 import { useOrg } from "@/components/org-context";
 import { fileToBase64 } from "@/components/ProfilePhoto";
 import { useToast } from "@/lib/toast";
-import { wallpaperVars } from "@/lib/wallpaper-paint";
 
 /** "auto" in the DMs' picker: every agent in its own color, three of them side by side. */
 const AUTO_BANDS: readonly WallpaperHue[] = ["green", "sky", "rose"];
@@ -95,7 +93,7 @@ async function shrinkPhoto(file: File, img: HTMLImageElement | null) {
       canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
       canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
       // A transparent picture on white, not on a JPEG's black.
-      ctx.fillStyle = WALLPAPER_PAGE.light;
+      ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       for (const quality of [0.86, 0.76, 0.64, 0.5]) {
@@ -188,12 +186,11 @@ function WallpaperPicker({ conversation, onDone }: { conversation?: WallpaperCon
   const bands = conversation ? undefined : AUTO_BANDS;
   const tileOf = (w: Wallpaper) => (bands ? w : resolveWallpaper(w, hue));
   const { style, tone } = chatLookOf(prefs, dm, isPersonal(org));
-  const page = WALLPAPER_PAGE[dark ? "dark" : "light"];
   /** My bubble on a tile: the tile's own color, else the conversation's (as `bubbles` mixes it). */
   const mineOn = (w: Wallpaper) => {
-    if (w.kind === "photo") return WALLPAPER_PAGE.light;
+    if (w.kind === "photo") return "#ffffff";
     const color = ("color" in w ? wallpaperHueOf(w.color) : null) ?? hue ?? "sky";
-    return mix(page, agentGradient(color)[1], dark ? 0.3 : 0.2);
+    return `color-mix(in srgb, ${agentGradient(color)[1]} ${dark ? 30 : 20}%, var(--pane))`;
   };
 
   const failed = () => toast.show(t("settings.account.chat.wallpaper.failed"), "error");
@@ -288,7 +285,7 @@ function WallpaperPicker({ conversation, onDone }: { conversation?: WallpaperCon
   return (
     <>
       <Locked when={sending}>
-        <DialogBody className="wallpaper-dialog__body" style={wallpaperVars(dark)}>
+        <DialogBody className="wallpaper-dialog__body">
           <div className="wallpaper-dialog__cols">
             <div className="wallpaper-dialog__choices">
               <OptionList<"same" | "none" | "">

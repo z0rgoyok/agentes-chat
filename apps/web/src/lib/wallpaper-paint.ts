@@ -17,20 +17,19 @@ import {
   DRAWINGS_TILE,
   drawingsColors,
   WALLPAPER_GLINTS,
-  WALLPAPER_LIFT,
-  WALLPAPER_PAGE,
   WALLPAPER_SKY_PIXEL,
   WALLPAPER_STARS,
+  type WallpaperPalette,
   wallpaperFill,
   wallpaperGlintTone,
   wallpaperGrid,
   wallpaperSkyIndex,
   wallpaperSkyTones,
 } from "@agenteschat/ui/sky/wallpaper";
-import type { CSSProperties } from "react";
 
 export interface PaintOptions {
   dark: boolean;
+  palette: WallpaperPalette;
   /** A picker's tile or a row's thumbnail: one point per sky pixel, the small drawings, no glints or stars. */
   small?: boolean;
   /** "auto" still in the background (the DMs' picker): each of these colors in a band, side by side. */
@@ -42,13 +41,6 @@ export interface PaintOptions {
 type Ctx = CanvasRenderingContext2D;
 type Rgb = [number, number, number];
 const BLACK: Rgb = [0, 0, 0];
-
-/** What sits over a background reads these: someone else's bubble lifted, and the page a veil is made of. */
-export const wallpaperVars = (dark: boolean) =>
-  ({
-    "--wallpaper-lift": WALLPAPER_LIFT[dark ? "dark" : "light"],
-    "--wallpaper-page": WALLPAPER_PAGE[dark ? "dark" : "light"],
-  }) as CSSProperties;
 
 /** The same stars every time: a small seeded generator. */
 function seeded(seed: number) {
@@ -62,8 +54,16 @@ function seeded(seed: number) {
 }
 
 /** The sky, one canvas pixel per sky pixel: its dithered field, then (full size) a night's stars and the glints. */
-function paintSky(ctx: Ctx, w: number, h: number, colors: readonly WallpaperHue[], dark: boolean, small: boolean) {
-  const sets = colors.map((c) => wallpaperSkyTones(c, dark));
+function paintSky(
+  ctx: Ctx,
+  w: number,
+  h: number,
+  colors: readonly (WallpaperHue | "auto")[],
+  dark: boolean,
+  small: boolean,
+  palette: WallpaperPalette,
+) {
+  const sets = colors.map((c) => wallpaperSkyTones(c, dark, palette));
   const rgb = sets.map((set) => set.map(parseColor));
   const img = ctx.createImageData(w, h);
   const d = img.data;
@@ -109,9 +109,10 @@ function paintDrawings(
   ctx: Ctx,
   w: number,
   h: number,
-  colors: readonly (WallpaperNeutral | WallpaperHue)[],
+  colors: readonly (WallpaperNeutral | WallpaperHue | "auto")[],
   dark: boolean,
   small: boolean,
+  palette: WallpaperPalette,
 ) {
   const spec = small ? DRAWINGS_TILE : DRAWINGS;
   const paths = drawingsIcons();
@@ -122,7 +123,7 @@ function paintDrawings(
   colors.forEach((color, i) => {
     const x0 = Math.round((i * w) / colors.length);
     const x1 = Math.round(((i + 1) * w) / colors.length);
-    const { bg, ink } = drawingsColors(color, dark);
+    const { bg, ink } = drawingsColors(color, dark, palette);
     ctx.save();
     ctx.beginPath();
     ctx.rect(x0, 0, x1 - x0, h);
@@ -153,12 +154,12 @@ function pill(ctx: Ctx, x: number, y: number, w: number, h: number) {
 }
 
 /** Many agents, faint, on the page. */
-function paintCrowd(ctx: Ctx, w: number, h: number, dark: boolean, small: boolean) {
+function paintCrowd(ctx: Ctx, w: number, h: number, dark: boolean, small: boolean, palette: WallpaperPalette) {
   const spec = small ? CROWD_TILE : CROWD;
-  ctx.fillStyle = WALLPAPER_PAGE[dark ? "dark" : "light"];
+  ctx.fillStyle = palette.bg;
   ctx.fillRect(0, 0, w, h);
   for (const agent of crowdAgents(w, h, spec.cell, spec.size)) {
-    const tones = crowdTones(agent.color, dark);
+    const tones = crowdTones(agent.color, dark, palette);
     const shape = crowdShape(agent.x, agent.y, agent.size, agent.eyes);
     ctx.fillStyle = tones.body;
     ctx.fill(new Path2D(shape.body));
@@ -189,7 +190,7 @@ export function paintWallpaper(
   const ctx = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
   if (!ctx || width <= 0 || height <= 0) return;
   const small = Boolean(o.small);
-  const page = WALLPAPER_PAGE[o.dark ? "dark" : "light"];
+  const page = o.palette.bg;
   try {
     switch (wallpaper.kind) {
       case "sky": {
@@ -198,7 +199,15 @@ export function paintWallpaper(
         const h = Math.max(1, Math.ceil(height / px));
         canvas.width = w;
         canvas.height = h;
-        paintSky(ctx, w, h, wallpaper.color === "auto" ? (o.bands ?? ["sky"]) : [wallpaper.color], o.dark, small);
+        paintSky(
+          ctx,
+          w,
+          h,
+          wallpaper.color === "auto" ? (o.bands ?? (["auto"] as const)) : [wallpaper.color],
+          o.dark,
+          small,
+          o.palette,
+        );
         return;
       }
       case "drawings":
@@ -211,15 +220,15 @@ export function paintWallpaper(
         canvas.width = Math.max(1, Math.round(width * ratio));
         canvas.height = Math.max(1, Math.round(height * ratio));
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-        if (wallpaper.kind === "agents") paintCrowd(ctx, width, height, o.dark, small);
+        if (wallpaper.kind === "agents") paintCrowd(ctx, width, height, o.dark, small, o.palette);
         else {
-          const colors = wallpaper.color === "auto" ? (o.bands ?? ["sky"]) : [wallpaper.color];
-          paintDrawings(ctx, width, height, colors, o.dark, small);
+          const colors = wallpaper.color === "auto" ? (o.bands ?? (["auto"] as const)) : [wallpaper.color];
+          paintDrawings(ctx, width, height, colors, o.dark, small, o.palette);
         }
         return;
       }
       case "color":
-        paintFlat(canvas, ctx, wallpaperFill(wallpaper.color, o.dark));
+        paintFlat(canvas, ctx, wallpaperFill(wallpaper.color, o.dark, o.palette));
         return;
       default:
         paintFlat(canvas, ctx, page);

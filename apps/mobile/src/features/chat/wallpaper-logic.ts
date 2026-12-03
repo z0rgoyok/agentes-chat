@@ -3,6 +3,7 @@ import { rgbOf } from "@agenteschat/ui/agent/engine";
 import {
   WALLPAPER_GLINTS,
   WALLPAPER_STARS,
+  type WallpaperPalette,
   wallpaperGlintTone,
   wallpaperSkyIndex,
   wallpaperSkyTones,
@@ -37,13 +38,16 @@ export function seeded(seed: number): () => number {
  * `details`: the glints, and at night the stars (a tile is too small for them).
  */
 export function skyPixels(
-  hues: readonly WallpaperHue[],
+  hues: readonly (WallpaperHue | "auto")[],
   w: number,
   h: number,
   dark: boolean,
   details: boolean,
+  palette: WallpaperPalette,
 ): Uint8Array {
-  const sets = (hues.length > 0 ? hues : (["sky"] as const)).map((c) => wallpaperSkyTones(c, dark).map(rgbOf));
+  const sets = (hues.length > 0 ? hues : (["auto"] as const)).map((c) =>
+    wallpaperSkyTones(c, dark, palette).map(rgbOf),
+  );
   const out = new Uint8Array(w * h * 4);
   const put = (x: number, y: number, rgb: readonly number[] | undefined) => {
     if (!rgb || x < 0 || y < 0 || x >= w || y >= h) return;

@@ -2,7 +2,6 @@ import { type Agent, useMe } from "@agenteschat/client";
 import { firstName } from "@agenteschat/client/lib/format";
 import { playSound } from "@agenteschat/client/lib/sounds";
 import { modeKey } from "@agenteschat/client/lib/workspace-mode";
-import { WALLPAPER_LIFT } from "@agenteschat/ui/sky/wallpaper";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, StyleSheet, View } from "react-native";
@@ -81,7 +80,7 @@ export function FirstDay({
 }) {
   const { t } = useTranslation();
   const c = useColors();
-  const { scheme, shadows } = useTheme();
+  const { shadows } = useTheme();
   const me = useMe();
   const { org } = useOrg();
   const reduced = useReducedMotion();
@@ -208,7 +207,7 @@ export function FirstDay({
                   style={[
                     lookRows.bubble,
                     look.wallpaper
-                      ? { backgroundColor: WALLPAPER_LIFT[scheme], boxShadow: shadows.e1 }
+                      ? { backgroundColor: c.raised, boxShadow: shadows.e1 }
                       : { backgroundColor: c.bubble },
                   ]}
                 >

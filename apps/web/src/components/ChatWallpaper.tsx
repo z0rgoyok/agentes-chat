@@ -1,6 +1,5 @@
 import type { Wallpaper, WallpaperHue } from "@agenteschat/client/lib/wallpaper";
-import { cx, drawnKey, useDarkTheme } from "@agenteschat/ui";
-import { WALLPAPER_PAGE } from "@agenteschat/ui/sky/wallpaper";
+import { cx, drawnKey, onThemeChange, useDarkTheme } from "@agenteschat/ui";
 import { useLayoutEffect, useRef, useState } from "react";
 import { paintWallpaper } from "@/lib/wallpaper-paint";
 import "./chat-wallpaper.css";
@@ -35,7 +34,7 @@ export function ChatWallpaper({
   const latest = useRef({ wallpaper, bands });
   latest.current = { wallpaper, bands };
   const color = "color" in wallpaper ? wallpaper.color : "";
-  // With the sky as drawn now: the crowd and "auto" draw `sky`, which follows the workspace's accent.
+  // The crowd and explicit sky hues also depend on the workspace accent.
   const drawn = photo ? "" : `${wallpaper.kind}:${color}:${bands?.join(",") ?? ""}:${drawnKey("sky")}`;
 
   useLayoutEffect(() => {
@@ -60,10 +59,26 @@ export function ChatWallpaper({
     const el = canvas.current;
     if (!drawn || !size || !el) return;
     const { wallpaper: w, bands: b } = latest.current;
-    paintWallpaper(el, size.w, size.h, w, { dark, small, bands: b, ratio: window.devicePixelRatio });
-  }, [drawn, size, dark, small]);
+    const repaint = () => {
+      const root = document.documentElement;
+      const css = getComputedStyle(el);
+      const palette = {
+        bg: css.getPropertyValue("--pane").trim(),
+        agent: css.getPropertyValue("--agent").trim(),
+        agent2: css.getPropertyValue("--agent2").trim(),
+      };
+      paintWallpaper(el, size.w, size.h, w, {
+        palette,
+        dark: root.dataset.theme === "dark",
+        small,
+        bands: b,
+        ratio: window.devicePixelRatio,
+      });
+    };
+    repaint();
+    return onThemeChange(repaint);
+  }, [drawn, size, small]);
 
-  const page = WALLPAPER_PAGE[dark ? "dark" : "light"];
   return (
     // Spans, so it may sit in a button (a picker's tile); each layer is a block by its position.
     <span ref={box} className={cx("chat-wallpaper", className)} data-kind={wallpaper.kind} aria-hidden="true">
@@ -81,7 +96,9 @@ export function ChatWallpaper({
       ) : (
         <canvas ref={canvas} className="chat-wallpaper__canvas" />
       )}
-      {strength < 1 && <span className="chat-wallpaper__veil" style={{ background: page, opacity: 1 - strength }} />}
+      {strength < 1 && (
+        <span className="chat-wallpaper__veil" style={{ background: "var(--pane)", opacity: 1 - strength }} />
+      )}
     </span>
   );
 }

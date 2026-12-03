@@ -21,13 +21,30 @@ const pixel = (bytes: Uint8Array, w: number, x: number, y: number) => {
   return [bytes[o], bytes[o + 1], bytes[o + 2]];
 };
 
+const palette = { bg: "#282a36", agent: "#ff92d1", agent2: "#ffb3df" };
+
 describe("a conversation's background on the phone", () => {
+  test("auto paints the scheme accent over its surface, including two palettes in dark mode", () => {
+    const render = (colors: typeof palette) => skyPixels(["auto"], 40, 90, true, false, colors);
+    const dracula = render(palette);
+    const synara = render({ bg: "#191919", agent: "#f47446", agent2: "#f79e7e" });
+    expect(pixel(dracula, 40, 20, 54)).toEqual([40, 42, 54]);
+    expect(pixel(synara, 40, 20, 54)).toEqual([25, 25, 25]);
+    expect(pixel(dracula, 40, 0, 0)).toEqual([107, 74, 102]);
+    expect(pixel(synara, 40, 0, 0)).toEqual([93, 53, 39]);
+    const accentOnly = { ...palette, agent: "#116644" };
+    expect(render(accentOnly)).not.toEqual(dracula);
+    expect(skyPixels(["sky"], 40, 90, true, false, accentOnly)).toEqual(
+      skyPixels(["sky"], 40, 90, true, false, palette),
+    );
+  });
+
   test("the sky is opaque pixels in its own tones, top strong and the middle almost the page", () => {
     const w = 40;
     const h = 90;
-    const bytes = skyPixels(["green"], w, h, false, false);
+    const bytes = skyPixels(["green"], w, h, false, false, palette);
     expect(bytes.length).toBe(w * h * 4);
-    const tones = wallpaperSkyTones("green", false).map((c) => rgbOf(c).join(","));
+    const tones = wallpaperSkyTones("green", false, palette).map((c) => rgbOf(c).join(","));
     for (let i = 3; i < bytes.length; i += 4) expect(bytes[i]).toBe(255);
     const spots = [
       [0, 0],
@@ -43,10 +60,10 @@ describe("a conversation's background on the phone", () => {
   test("on a tile no glints or stars; on a screen the glints are crosses in their tone", () => {
     const w = 120;
     const h = 260;
-    const plain = skyPixels(["sky"], w, h, true, false);
-    const detailed = skyPixels(["sky"], w, h, true, true);
+    const plain = skyPixels(["sky"], w, h, true, false, palette);
+    const detailed = skyPixels(["sky"], w, h, true, true, palette);
     expect(plain).not.toEqual(detailed);
-    const glint = rgbOf(wallpaperSkyTones("sky", true)[wallpaperGlintTone(true)] ?? "").join(",");
+    const glint = rgbOf(wallpaperSkyTones("sky", true, palette)[wallpaperGlintTone(true)] ?? "").join(",");
     const [u, v] = WALLPAPER_GLINTS[0] ?? [0, 0];
     expect(pixel(detailed, w, Math.round(u * w), Math.round(v * h)).join(",")).toBe(glint);
   });
@@ -54,9 +71,10 @@ describe("a conversation's background on the phone", () => {
   test("auto with no one conversation's color: a band of each, side by side", () => {
     const w = 30;
     const h = 30;
-    const bytes = skyPixels(AUTO_BANDS, w, h, false, false);
+    const bytes = skyPixels(AUTO_BANDS, w, h, false, false, palette);
     const at = (x: number) => pixel(bytes, w, x, 0).join(",");
-    const top = (hue: (typeof AUTO_BANDS)[number]) => wallpaperSkyTones(hue, false).map((c) => rgbOf(c).join(","));
+    const top = (hue: (typeof AUTO_BANDS)[number]) =>
+      wallpaperSkyTones(hue, false, palette).map((c) => rgbOf(c).join(","));
     expect(top(AUTO_BANDS[0] ?? "green")).toContain(at(0));
     expect(top(AUTO_BANDS[2] ?? "rose")).toContain(at(w - 1));
   });
