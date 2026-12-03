@@ -28,7 +28,7 @@ test("an open conversation repaints its sky when the palette changes within the 
   try {
     for (const [mode, palette, expected] of [
       ["dark", "dracula", [48, 49, 61]],
-      ["dark", "synara", [25, 25, 25]],
+      ["dark", "ember", [25, 25, 25]],
       ["light", "catppuccin", [244, 246, 248]],
     ] as const) {
       pane = `rgb(${expected.join(", ")})`;

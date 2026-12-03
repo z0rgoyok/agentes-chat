@@ -1,9 +1,10 @@
 import type { Plugin } from "vite";
-import { paletteBootColors, THEME_PALETTE_STORAGE_KEY } from "./src/lib/theme-palettes";
+import { paletteBootColors, RENAMED_PALETTES, THEME_PALETTE_STORAGE_KEY } from "./src/lib/theme-palettes";
 
 export function injectThemePalette(html: string) {
   return html
     .replace('/* THEME_PALETTE_KEY */ "agentes.themePalette"', JSON.stringify(THEME_PALETTE_STORAGE_KEY))
+    .replace("/* THEME_PALETTE_RENAMED */ {}", JSON.stringify(RENAMED_PALETTES))
     .replace("/* THEME_PALETTE_COLORS */ {}", JSON.stringify(paletteBootColors()));
 }
 

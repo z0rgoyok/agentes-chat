@@ -8,8 +8,12 @@ export const DEFAULT_THEME_PALETTE = "rooms";
 export const THEME_PALETTE_STORAGE_KEY = "agentes.themePalette";
 export const THEME_PALETTES: Palette[] = [{ id: DEFAULT_THEME_PALETTE, name: "Tich Rooms", colors: {} }, ...catalog];
 
+/** A palette id renamed after release keeps the choice people already saved. */
+export const RENAMED_PALETTES: Record<string, string> = { synara: "ember" };
+
 export function readThemePalette(value: string | null): string {
-  return THEME_PALETTES.find(({ id }) => id === value)?.id ?? DEFAULT_THEME_PALETTE;
+  const id = value ? (RENAMED_PALETTES[value] ?? value) : value;
+  return THEME_PALETTES.find((palette) => palette.id === id)?.id ?? DEFAULT_THEME_PALETTE;
 }
 
 /** A palette with only one variant falls back to the Rooms colors in the other mode. */

@@ -27,11 +27,11 @@ describe("a conversation's background on the phone", () => {
   test("auto paints the scheme accent over its surface, including two palettes in dark mode", () => {
     const render = (colors: typeof palette) => skyPixels(["auto"], 40, 90, true, false, colors);
     const dracula = render(palette);
-    const synara = render({ bg: "#191919", agent: "#f47446", agent2: "#f79e7e" });
+    const ember = render({ bg: "#191919", agent: "#f47446", agent2: "#f79e7e" });
     expect(pixel(dracula, 40, 20, 54)).toEqual([40, 42, 54]);
-    expect(pixel(synara, 40, 20, 54)).toEqual([25, 25, 25]);
+    expect(pixel(ember, 40, 20, 54)).toEqual([25, 25, 25]);
     expect(pixel(dracula, 40, 0, 0)).toEqual([107, 74, 102]);
-    expect(pixel(synara, 40, 0, 0)).toEqual([93, 53, 39]);
+    expect(pixel(ember, 40, 0, 0)).toEqual([93, 53, 39]);
     const accentOnly = { ...palette, agent: "#116644" };
     expect(render(accentOnly)).not.toEqual(dracula);
     expect(skyPixels(["sky"], 40, 90, true, false, accentOnly)).toEqual(

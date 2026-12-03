@@ -36,6 +36,10 @@ function readPreference(): ThemePreference {
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [preference, setPreferenceState] = useState<ThemePreference>(readPreference);
   const [palette, setPaletteState] = useState(() => readThemePalette(storage.get(THEME_PALETTE_STORAGE_KEY)));
+  useEffect(() => {
+    const saved = storage.get(THEME_PALETTE_STORAGE_KEY);
+    if (saved && saved !== palette) storage.set(THEME_PALETTE_STORAGE_KEY, palette);
+  }, [palette]);
   const [systemDark, setSystemDark] = useState(() => media()?.matches ?? false);
 
   useEffect(() => {
